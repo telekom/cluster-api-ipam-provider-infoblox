@@ -2,6 +2,7 @@
 package infoblox
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -33,19 +34,19 @@ const (
 // Client is a wrapper around the infoblox client that can allocate and release addresses indempotently.
 type Client interface {
 	// GetOrAllocateAddress allocates an address for a given hostname if none exists, and returns the new or existing address.
-	GetOrAllocateAddress(networkView, dnsView string, subnet netip.Prefix, hostname, zone string, logger logr.Logger) (netip.Addr, error)
+	GetOrAllocateAddress(ctx context.Context, networkView, dnsView string, subnet netip.Prefix, hostname, zone string, logger logr.Logger) (netip.Addr, error)
 	// IsAddressAssigned reports whether the host record of a given hostname holds the given address. It never allocates.
-	IsAddressAssigned(networkView, hostname string, addr netip.Addr) (bool, error)
+	IsAddressAssigned(ctx context.Context, networkView, hostname string, addr netip.Addr) (bool, error)
 	// ReleaseAddress releases an address for a given hostname.
-	ReleaseAddress(networkView, dnsView string, subnet netip.Prefix, hostname string, logger logr.Logger) error
+	ReleaseAddress(ctx context.Context, networkView, dnsView string, subnet netip.Prefix, hostname string, logger logr.Logger) error
 	// CheckNetworkViewExists checks if Infoblox network view exists
-	CheckNetworkViewExists(view string) (bool, error)
+	CheckNetworkViewExists(ctx context.Context, view string) (bool, error)
 	// CheckDNSViewExists checks if Infoblox DNS view exists
-	CheckDNSViewExists(view string) (bool, error)
+	CheckDNSViewExists(ctx context.Context, view string) (bool, error)
 	// CheckNetworkExists checks if Infoblox network exists
-	CheckNetworkExists(view string, subnet netip.Prefix) (bool, error)
+	CheckNetworkExists(ctx context.Context, view string, subnet netip.Prefix) (bool, error)
 	// CheckConnection checks that Infoblox answers a WAPI request with the configured host, version and credentials.
-	CheckConnection() error
+	CheckConnection(ctx context.Context) error
 	GetHostConfig() *HostConfig
 }
 
@@ -167,7 +168,7 @@ func AuthConfigFromSecretData(data map[string][]byte) (AuthConfig, error) {
 	return AuthConfig{}, errors.New("no usable pair of credentials found. provide either username/password or clientCert/clientKey")
 }
 
-func (c *client) CheckNetworkViewExists(view string) (bool, error) {
+func (c *client) CheckNetworkViewExists(_ context.Context, view string) (bool, error) {
 	_, err := c.objMgr.GetNetworkView(view)
 	// GetNetworkView returns this untyped error if GetObject yields an empty result without error (e.g. a "null" body).
 	if err != nil && err.Error() == fmt.Sprintf("network view '%s' not found", view) {
@@ -176,12 +177,12 @@ func (c *client) CheckNetworkViewExists(view string) (bool, error) {
 	return c.handleExistsResult(err, "GetNetworkView", map[string]string{"view": view})
 }
 
-func (c *client) CheckDNSViewExists(view string) (bool, error) {
+func (c *client) CheckDNSViewExists(_ context.Context, view string) (bool, error) {
 	_, err := c.objMgr.GetDNSView(view)
 	return c.handleExistsResult(err, "GetDNSView", map[string]string{"view": view})
 }
 
-func (c *client) CheckNetworkExists(view string, subnet netip.Prefix) (bool, error) {
+func (c *client) CheckNetworkExists(_ context.Context, view string, subnet netip.Prefix) (bool, error) {
 	_, err := c.objMgr.GetNetwork(view, subnet.String(), subnet.Addr().Is6(), ibclient.EA{})
 	return c.handleExistsResult(err, "GetNetwork", map[string]string{
 		"view":   view,
@@ -202,7 +203,7 @@ func (*schemaRequest) ObjectType() string {
 	return ""
 }
 
-func (c *client) CheckConnection() error {
+func (c *client) CheckConnection(_ context.Context) error {
 	query := ibclient.NewQueryParams(false, map[string]string{"_schema": "1"})
 	err := c.connector.GetObject(&schemaRequest{}, "", query, &map[string]any{})
 	return c.wrapAsRequestError(err, "GetSchema", nil)

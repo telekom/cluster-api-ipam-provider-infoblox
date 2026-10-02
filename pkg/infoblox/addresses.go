@@ -1,6 +1,7 @@
 package infoblox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -116,7 +117,7 @@ func getAllocatedHostRecordAddrInSubnet(hr *ibclient.HostRecord, subnet netip.Pr
 // GetOrAllocateAddress returns the IP address of the given hostname in the given subnet.
 //
 // If the hostname does not have an IP address in the subnet, it will allocate one.
-func (c *client) GetOrAllocateAddress(networkView, dnsView string, subnet netip.Prefix, hostname, dnsZone string, logger logr.Logger) (netip.Addr, error) {
+func (c *client) GetOrAllocateAddress(_ context.Context, networkView, dnsView string, subnet netip.Prefix, hostname, dnsZone string, logger logr.Logger) (netip.Addr, error) {
 	hr, err := c.getOrNewHostRecord(networkView, dnsView, dnsZone, hostname)
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("failed to get or create Infoblox host record: %w", err)
@@ -151,7 +152,7 @@ func nextAvailableIBFunc(subnet netip.Prefix, view string) string {
 }
 
 // IsAddressAssigned reports whether the host record of the given hostname holds the given address.
-func (c *client) IsAddressAssigned(networkView, hostname string, addr netip.Addr) (bool, error) {
+func (c *client) IsAddressAssigned(_ context.Context, networkView, hostname string, addr netip.Addr) (bool, error) {
 	hr, err := c.getOrNewHostRecord(networkView, "", "", hostname)
 	if err != nil {
 		return false, fmt.Errorf("failed to get Infoblox host record: %w", err)
@@ -177,7 +178,7 @@ func (c *client) IsAddressAssigned(networkView, hostname string, addr netip.Addr
 }
 
 // ReleaseAddress releases the IP address of the given hostname in the given subnet.
-func (c *client) ReleaseAddress(networkView, dnsView string, subnet netip.Prefix, hostname string, logger logr.Logger) error {
+func (c *client) ReleaseAddress(_ context.Context, networkView, dnsView string, subnet netip.Prefix, hostname string, logger logr.Logger) error {
 	hr, err := c.getOrNewHostRecord(networkView, dnsView, "", hostname)
 	if err != nil {
 		return fmt.Errorf("failed to get Infoblox host record: %w", err)

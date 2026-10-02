@@ -148,10 +148,10 @@ var _ = Describe("reconciling from a stale read", func() {
 
 		infobloxMock = ibmock.NewMockClient(gomock.NewController(GinkgoT()))
 		infobloxMock.EXPECT().GetHostConfig().Return(&infoblox.HostConfig{}).AnyTimes()
-		infobloxMock.EXPECT().CheckNetworkViewExists(gomock.Any()).
-			DoAndReturn(func(string) (bool, error) { return networkViewExists, nil }).AnyTimes()
-		infobloxMock.EXPECT().CheckDNSViewExists(gomock.Any()).Return(true, nil).AnyTimes()
-		infobloxMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
+		infobloxMock.EXPECT().CheckNetworkViewExists(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(context.Context, string) (bool, error) { return networkViewExists, nil }).AnyTimes()
+		infobloxMock.EXPECT().CheckDNSViewExists(gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
+		infobloxMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
 
 		createObj(&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: namespace},
@@ -274,7 +274,7 @@ var _ = Describe("reconciling from a stale read", func() {
 		It("should not allocate a second address", func() {
 			createReadyPool()
 			infobloxMock.EXPECT().
-				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.MustParseAddr("10.0.0.2"), nil).AnyTimes()
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
@@ -312,7 +312,7 @@ var _ = Describe("reconciling from a stale read", func() {
 		It("should fail without allocating until the informer caught up", func() {
 			createReadyPool()
 			infobloxMock.EXPECT().
-				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.MustParseAddr("10.0.0.2"), nil).Times(1)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
@@ -334,7 +334,7 @@ var _ = Describe("reconciling from a stale read", func() {
 			Expect(addresses.Items[0].Spec.Address).To(Equal("10.0.0.2"))
 
 			By("verifying the address instead once the informer caught up")
-			infobloxMock.EXPECT().IsAddressAssigned("test-view", claimName, netip.MustParseAddr("10.0.0.2")).Return(true, nil)
+			infobloxMock.EXPECT().IsAddressAssigned(gomock.Any(), "test-view", claimName, netip.MustParseAddr("10.0.0.2")).Return(true, nil)
 			_, err = newClaimReconciler(apiClient).Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 		})

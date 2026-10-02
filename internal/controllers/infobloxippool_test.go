@@ -183,9 +183,9 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 		It("should add the protection finalizer before doing anything else", func() {
 
 			poolMock.EXPECT().GetHostConfig().Times(0)
-			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any()).Times(0)
-			poolMock.EXPECT().CheckDNSViewExists(gomock.Any()).Times(0)
-			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			res, err := reconcilePool()
 
@@ -198,8 +198,8 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 
 		It("should set the pool to ready", func() {
 
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
 
 			res, err := reconcileValidatedPool()
 
@@ -210,8 +210,8 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 
 		It("should keep the pool ready across repeated reconciliations", func() {
 			// Three validating reconciliations, each revalidating the pool from scratch.
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(3)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(3)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(3)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(3)
 
 			_, err := reconcileValidatedPool()
 			Expect(err).NotTo(HaveOccurred())
@@ -232,9 +232,9 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 			pool.Spec.DNSZone = dnsZone
 			// Twice: once to default the network view, once to derive the DNS view from it.
 			poolMock.EXPECT().GetHostConfig().Return(&infoblox.HostConfig{DefaultNetworkView: "instance-view"}).Times(2)
-			poolMock.EXPECT().CheckNetworkViewExists("instance-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckDNSViewExists("default.instance-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists("instance-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "instance-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), "default.instance-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "instance-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -249,9 +249,9 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 		It("should not check a DNS view, as its host records have DNS disabled", func() {
 			pool.Spec.DNSView = dnsViewName
 			poolMock.EXPECT().GetHostConfig().Times(0)
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckDNSViewExists(gomock.Any()).Times(0)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -265,9 +265,9 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 		It("should validate the DNS view derived from the network view", func() {
 			pool.Spec.DNSZone = dnsZone
 			poolMock.EXPECT().GetHostConfig().Return(&infoblox.HostConfig{}).Times(1)
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckDNSViewExists("default.test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), "default.test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -282,9 +282,9 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 			pool.Spec.DNSView = dnsViewName
 			pool.Spec.DNSZone = dnsZone
 			poolMock.EXPECT().GetHostConfig().Return(&infoblox.HostConfig{}).Times(1)
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckDNSViewExists(dnsViewName).Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), dnsViewName).Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -310,7 +310,7 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 		It("should set the pool to not ready", func() {
 			// The reconciliation stops at the network view, before the DNS view is derived.
 			poolMock.EXPECT().GetHostConfig().Times(0)
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(false, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(false, nil).Times(1)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -323,7 +323,7 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 	When("the network view cannot be looked up", func() {
 		It("should set the pool to not ready and return an error", func() {
 			poolMock.EXPECT().GetHostConfig().Times(0)
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(false, wapiRejection).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(false, wapiRejection).Times(1)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -341,9 +341,9 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 			pool.Spec.DNSView = dnsViewName
 			pool.Spec.DNSZone = dnsZone
 			poolMock.EXPECT().GetHostConfig().Return(&infoblox.HostConfig{}).Times(1)
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckDNSViewExists(dnsViewName).Return(false, wapiRejection).Times(1)
-			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), dnsViewName).Return(false, wapiRejection).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -355,8 +355,8 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 
 	When("a network of the pool cannot be looked up", func() {
 		It("should set the pool to not ready and return an error", func() {
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).
 				Return(false, wapiRejection).Times(1)
 			createPool()
 
@@ -373,9 +373,9 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 			pool.Spec.DNSZone = dnsZone
 			// The reconciliation stops at the DNS view, before any subnet is checked.
 			poolMock.EXPECT().GetHostConfig().Return(&infoblox.HostConfig{}).Times(1)
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckDNSViewExists(dnsViewName).Return(false, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), dnsViewName).Return(false, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -387,8 +387,8 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 
 	When("a network of the pool does not exist", func() {
 		It("should set the pool to not ready", func() {
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(false, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(false, nil).Times(1)
 			createPool()
 
 			_, err := reconcileValidatedPool()
@@ -439,8 +439,8 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 
 			// Only the single validating reconciliation below reaches Infoblox. The deletion
 			// reconciliations the specs drive must not.
-			poolMock.EXPECT().CheckNetworkViewExists("test-view").Return(true, nil).Times(1)
-			poolMock.EXPECT().CheckNetworkExists("test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "test-view").Return(true, nil).Times(1)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), "test-view", netip.MustParsePrefix("10.0.0.0/24")).Return(true, nil).Times(1)
 
 			createPool()
 			_, err := reconcileValidatedPool()

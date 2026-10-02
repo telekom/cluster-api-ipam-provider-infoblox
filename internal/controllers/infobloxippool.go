@@ -164,7 +164,7 @@ func (r *InfobloxIPPoolReconciler) reconcile(ctx context.Context, pool *v1alpha1
 		pool.Spec.NetworkView = ibclient.GetHostConfig().DefaultNetworkView
 	}
 
-	if ok, err := ibclient.CheckNetworkViewExists(pool.Spec.NetworkView); err != nil || !ok {
+	if ok, err := ibclient.CheckNetworkViewExists(ctx, pool.Spec.NetworkView); err != nil || !ok {
 		return markFailedInfobloxRequest(pool, err, v1alpha1.NetworkViewNotFoundReason,
 			fmt.Sprintf("network view %q", pool.Spec.NetworkView))
 	}
@@ -172,7 +172,7 @@ func (r *InfobloxIPPoolReconciler) reconcile(ctx context.Context, pool *v1alpha1
 	// Only host records of a pool with a DNS zone have DNS enabled and use the DNS view.
 	if pool.Spec.DNSZone != "" {
 		dnsView := determineDNSView(pool.Spec.DNSView, ibclient.GetHostConfig().DefaultDNSView, pool.Spec.NetworkView)
-		if ok, err := ibclient.CheckDNSViewExists(dnsView); err != nil || !ok {
+		if ok, err := ibclient.CheckDNSViewExists(ctx, dnsView); err != nil || !ok {
 			return markFailedInfobloxRequest(pool, err, v1alpha1.DNSViewNotFoundReason,
 				fmt.Sprintf("DNS view %q", dnsView))
 		}
@@ -184,7 +184,7 @@ func (r *InfobloxIPPoolReconciler) reconcile(ctx context.Context, pool *v1alpha1
 			// We won't set a condition here since this should be caught by validation
 			return fmt.Errorf("failed to parse subnet: %w", err)
 		}
-		if ok, err := ibclient.CheckNetworkExists(pool.Spec.NetworkView, subnet); err != nil || !ok {
+		if ok, err := ibclient.CheckNetworkExists(ctx, pool.Spec.NetworkView, subnet); err != nil || !ok {
 			return markFailedInfobloxRequest(pool, err, v1alpha1.NetworkNotFoundReason,
 				fmt.Sprintf("network %q in view %q", subnet, pool.Spec.NetworkView))
 		}

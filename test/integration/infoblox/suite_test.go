@@ -3,6 +3,7 @@
 package infoblox_test
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
@@ -17,6 +18,8 @@ import (
 const defaultView = "capi-ipam-dev"
 
 var (
+	ctx = context.Background()
+
 	// testClient is the client under test, only its public API is used.
 	testClient infoblox.Client
 	// ibConnector and ibObjMgr talk to the instance directly to arrange and clean up fixtures.
@@ -66,7 +69,7 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	ibObjMgr = ibclient.NewObjectManager(ibConnector, "cluster-api-ipam-provider-infoblox", "")
 
-	exists, err := testClient.CheckNetworkViewExists(testView)
+	exists, err := testClient.CheckNetworkViewExists(ctx, testView)
 	Expect(err).NotTo(HaveOccurred())
 
 	if !exists {
@@ -79,7 +82,7 @@ var _ = BeforeSuite(func() {
 		Expect(err).NotTo(HaveOccurred())
 	}
 
-	exists, err = testClient.CheckNetworkViewExists(testView)
+	exists, err = testClient.CheckNetworkViewExists(ctx, testView)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(exists).To(BeTrue())
 

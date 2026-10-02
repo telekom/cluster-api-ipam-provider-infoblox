@@ -195,7 +195,7 @@ func TestCheckNetworkViewExists(t *testing.T) {
 			c, _, objMgr := newMockedClient(t)
 			objMgr.EXPECT().GetNetworkView("my-view").Return(&ibclient.NetworkView{}, tt.lookupErr)
 
-			exists, err := c.CheckNetworkViewExists("my-view")
+			exists, err := c.CheckNetworkViewExists(t.Context(), "my-view")
 
 			g.Expect(exists).To(Equal(tt.wantExists))
 			if !tt.wantErr {
@@ -228,7 +228,7 @@ func TestCheckDNSViewExists(t *testing.T) {
 			c, _, objMgr := newMockedClient(t)
 			objMgr.EXPECT().GetDNSView("my-view").Return(&ibclient.View{}, tt.lookupErr)
 
-			exists, err := c.CheckDNSViewExists("my-view")
+			exists, err := c.CheckDNSViewExists(t.Context(), "my-view")
 
 			g.Expect(exists).To(Equal(tt.wantExists))
 			if !tt.wantErr {
@@ -263,7 +263,7 @@ func TestCheckNetworkExists(t *testing.T) {
 			objMgr.EXPECT().GetNetwork("my-view", tt.subnet.String(), tt.subnet.Addr().Is6(), gomock.Any()).
 				Return(&ibclient.Network{}, tt.lookupErr)
 
-			exists, err := c.CheckNetworkExists("my-view", tt.subnet)
+			exists, err := c.CheckNetworkExists(t.Context(), "my-view", tt.subnet)
 
 			g.Expect(exists).To(Equal(tt.wantExists))
 			if !tt.wantErr {
@@ -290,7 +290,7 @@ func TestCheckConnection(t *testing.T) {
 			return nil
 		})
 
-	g.Expect(c.CheckConnection()).To(Succeed())
+	g.Expect(c.CheckConnection(t.Context())).To(Succeed())
 	g.Expect(gotURL).To(Equal("https://ib.example.com:8443/wapi/v2.12/?_schema=1"))
 }
 
@@ -300,7 +300,7 @@ func TestCheckConnectionWrapsErrors(t *testing.T) {
 	raw := rawWapiError(400, "Bad Request", "Version 9.9 not supported")
 	connector.EXPECT().GetObject(gomock.Any(), "", gomock.Any(), gomock.Any()).Return(raw)
 
-	err := c.CheckConnection()
+	err := c.CheckConnection(t.Context())
 
 	var reqErr RequestError
 	g.Expect(errors.As(err, &reqErr)).To(BeTrue())

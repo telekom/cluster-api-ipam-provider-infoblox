@@ -154,16 +154,16 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 	// expectAllocationSucceeds makes the Infoblox mock hand out the given address, and asserts that
 	// the reconciler asks for one.
 	expectAllocationSucceeds := func(address string) {
-		infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(netip.MustParseAddr(address), nil).MinTimes(1)
 	}
 
 	// expectAddressVerified makes the Infoblox mock report whether the given address is still assigned
 	// to the claim's host, and asserts that no replacement is allocated.
 	expectAddressVerified := func(networkView, address string, assigned bool) {
-		infobloxMock.EXPECT().IsAddressAssigned(networkView, claimName, netip.MustParseAddr(address)).
+		infobloxMock.EXPECT().IsAddressAssigned(gomock.Any(), networkView, claimName, netip.MustParseAddr(address)).
 			Return(assigned, nil).MinTimes(1)
-		infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+		infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 			Times(0)
 	}
 
@@ -171,7 +171,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 	// Infoblox, with the pool's view and subnet and the claim's hostname.
 	expectReleaseSucceeds := func() {
 		infobloxMock.EXPECT().
-			ReleaseAddress("default", "default", netip.MustParsePrefix("10.0.0.0/24"), claimName, gomock.Any()).
+			ReleaseAddress(gomock.Any(), "default", "default", netip.MustParsePrefix("10.0.0.0/24"), claimName, gomock.Any()).
 			Return(nil).MinTimes(1)
 	}
 
@@ -404,9 +404,9 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		It("should allocate an Address from second subnet if there are no available addresses in first subnet", func() {
 			subnet0 := netip.MustParsePrefix(pool.Spec.Subnets[0].CIDR)
 			subnet1 := netip.MustParsePrefix(pool.Spec.Subnets[1].CIDR)
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), subnet0, gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), subnet0, gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.Addr{}, errors.New("no available addresses")).MinTimes(1)
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), subnet1, gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), subnet1, gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.MustParseAddr("10.0.1.2"), nil).MinTimes(1)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
@@ -420,7 +420,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		})
 
 		It("should not allocate an Address if the allocation fails in every subnet", func() {
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.Addr{}, errors.New("no available addresses")).MinTimes(1)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
@@ -442,7 +442,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		})
 
 		It("should report NoAddressAvailable if every subnet is full", func() {
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.Addr{}, networkFullError).MinTimes(1)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
@@ -463,9 +463,9 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		It("should report AllocationFailed if only some subnets are full", func() {
 			subnet0 := netip.MustParsePrefix(pool.Spec.Subnets[0].CIDR)
 			subnet1 := netip.MustParsePrefix(pool.Spec.Subnets[1].CIDR)
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), subnet0, gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), subnet0, gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.Addr{}, networkFullError).MinTimes(1)
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), subnet1, gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), subnet1, gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(netip.Addr{}, errors.New("infoblox unavailable")).MinTimes(1)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
@@ -519,7 +519,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		It("should allocate using the resolved hostname qualified with the zone", func() {
 			resolverMock.EXPECT().GetHostname(gomock.Any(), gomock.Any()).Return("resolved-host", nil).MinTimes(1)
 			infobloxMock.EXPECT().
-				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), "resolved-host.example.com", "example.com", gomock.Any()).
+				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), "resolved-host.example.com", "example.com", gomock.Any()).
 				Return(netip.MustParseAddr("10.0.0.2"), nil).MinTimes(1)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
@@ -537,7 +537,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 
 		It("should prefer a hostname already annotated on the claim over the resolver", func() {
 			infobloxMock.EXPECT().
-				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), "cached-host.example.com", "example.com", gomock.Any()).
+				GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), "cached-host.example.com", "example.com", gomock.Any()).
 				Return(netip.MustParseAddr("10.0.0.2"), nil).
 				MinTimes(1)
 			// expect resolver to never be hit
@@ -599,7 +599,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 					Return("", errors.New("no machine owns this claim")).MinTimes(1),
 			)
 			expectAllocationSucceeds("10.0.0.2")
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
 			Expect(apiClient.Create(ctx, &claim)).To(Succeed())
 			_, err := reconcileAllocatedClaim(claimName)
@@ -629,7 +629,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 	When("the API server cannot be asked whether the claim already has an IPAddress", func() {
 		It("should not allocate an Address", func() {
 			createPool()
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Times(0)
 			reconciler.Adapter.(*InfobloxProviderAdapter).K8sReader = failingReader{Reader: apiClient, err: errors.New("api server unavailable")}
 			claim := newClaim(claimName, namespace, v1alpha1.InfobloxIPPoolKind, poolName)
@@ -750,7 +750,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		// claim is kept instead - which is recoverable, as the next spec shows.
 		It("should refuse to release an address allocated before the annotations existed", func() {
 			// Pinned at zero: no guessed release may reach Infoblox.
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			stripAllocationAnnotations()
 
 			_, err := reconcileClaim(claimName)
@@ -790,7 +790,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 
 		// Without the pool, its DNS zone is unknown, so the claim's name may not be the host record's name.
 		It("should refuse to release when the claim has no cached hostname", func() {
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			Expect(apiClient.Get(ctx, client.ObjectKeyFromObject(&claim), &claim)).To(Succeed())
 			delete(claim.Annotations, hostnameAnnotation)
 			Expect(apiClient.Update(ctx, &claim)).To(Succeed())
@@ -859,7 +859,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		When("the claim is deleted", func() {
 			BeforeEach(func() {
 				expectAllocationSucceeds("10.0.0.2")
-				infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+				infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 				_, err := reconcileAllocatedClaim(claimName)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(apiClient.Delete(ctx, &claim)).To(Succeed())
@@ -957,7 +957,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		It("should prevent deletion of claims", func() {
 			// The pool is paused before the claim is first reconciled, so the claim never receives
 			// an address. Nothing was reserved, so nothing is released: pinned at zero.
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
 			Expect(apiClient.Create(ctx, &claim)).To(Succeed())
@@ -1101,9 +1101,9 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		})
 
 		It("should report a failed check without allocating", func() {
-			infobloxMock.EXPECT().IsAddressAssigned(gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().IsAddressAssigned(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(false, errors.New("infoblox unreachable")).MinTimes(1)
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Times(0)
 			claim := createClaim()
 
@@ -1120,8 +1120,8 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		})
 
 		It("should report an invalid address without asking Infoblox", func() {
-			infobloxMock.EXPECT().IsAddressAssigned(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().IsAddressAssigned(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().GetOrAllocateAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Times(0)
 			existing.Spec.Address = "not-an-ip"
 			claim := createClaim()
@@ -1264,7 +1264,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 
 		It("should keep the claim and its address when Infoblox cannot release it", func() {
 			expectAllocationSucceeds("10.0.0.2")
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(errors.New("infoblox unavailable")).MinTimes(1)
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
 			Expect(apiClient.Create(ctx, &claim)).To(Succeed())

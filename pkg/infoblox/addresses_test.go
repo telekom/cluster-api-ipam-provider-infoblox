@@ -139,7 +139,7 @@ func TestIsAddressAssigned(t *testing.T) {
 			c, connector, _ := newMockedClient(t)
 			expectHostRecordLookup(connector, tt.lookupErr, tt.records...)
 
-			assigned, err := c.IsAddressAssigned(testNetworkView, testHostname, netip.MustParseAddr(tt.addr))
+			assigned, err := c.IsAddressAssigned(t.Context(), testNetworkView, testHostname, netip.MustParseAddr(tt.addr))
 
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(assigned).To(Equal(tt.want))
@@ -163,7 +163,7 @@ func TestIsAddressAssignedReportsLookupErrors(t *testing.T) {
 			c, connector, _ := newMockedClient(t)
 			expectHostRecordLookup(connector, tt.err, tt.records...)
 
-			_, err := c.IsAddressAssigned(testNetworkView, testHostname, netip.MustParseAddr("10.0.0.5"))
+			_, err := c.IsAddressAssigned(t.Context(), testNetworkView, testHostname, netip.MustParseAddr("10.0.0.5"))
 
 			g.Expect(err).To(MatchError(ContainSubstring(tt.wantErr)))
 		})
@@ -175,7 +175,7 @@ func TestGetOrAllocateAddressReturnsExistingAddress(t *testing.T) {
 	c, connector, _ := newMockedClient(t)
 	expectHostRecordLookup(connector, nil, newHostRecord("10.0.0.5"))
 
-	addr, err := c.GetOrAllocateAddress(testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
+	addr, err := c.GetOrAllocateAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
 
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(addr).To(Equal(netip.MustParseAddr("10.0.0.5")))
@@ -218,7 +218,7 @@ func TestGetOrAllocateAddressCreatesHostRecord(t *testing.T) {
 			})
 			expectHostRecordFetch(connector, tt.allocated)
 
-			addr, err := c.GetOrAllocateAddress(testNetworkView, "dns-view", tt.subnet, testHostname, tt.dnsZone, logr.Discard())
+			addr, err := c.GetOrAllocateAddress(t.Context(), testNetworkView, "dns-view", tt.subnet, testHostname, tt.dnsZone, logr.Discard())
 
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(addr).To(Equal(netip.MustParseAddr(tt.allocated)))
@@ -241,7 +241,7 @@ func TestGetOrAllocateAddressAddsAddressToExistingHostRecord(t *testing.T) {
 	})
 	expectHostRecordFetch(connector, "fd00::5", "10.0.0.9")
 
-	addr, err := c.GetOrAllocateAddress(testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
+	addr, err := c.GetOrAllocateAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
 
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(addr).To(Equal(netip.MustParseAddr("10.0.0.9")))
@@ -252,7 +252,7 @@ func TestGetOrAllocateAddressFailsForMultipleHostRecords(t *testing.T) {
 	c, connector, _ := newMockedClient(t)
 	expectHostRecordLookup(connector, nil, newHostRecord("10.0.0.5"), newHostRecord("10.0.0.6"))
 
-	_, err := c.GetOrAllocateAddress(testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
+	_, err := c.GetOrAllocateAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
 
 	g.Expect(err).To(MatchError(ContainSubstring(`multiple (2) host records found for hostname "machine-1.example.com" in network view "my-view"`)))
 }
@@ -262,7 +262,7 @@ func TestGetOrAllocateAddressReportsLookupError(t *testing.T) {
 	c, connector, _ := newMockedClient(t)
 	expectHostRecordLookup(connector, rawWapiError(400, "Bad Request", wapiErrorContents))
 
-	_, err := c.GetOrAllocateAddress(testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
+	_, err := c.GetOrAllocateAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
 
 	var reqErr RequestError
 	g.Expect(errors.As(err, &reqErr)).To(BeTrue())
@@ -279,7 +279,7 @@ func TestReleaseAddressFailsForMultipleHostRecords(t *testing.T) {
 	c, connector, _ := newMockedClient(t)
 	expectHostRecordLookup(connector, nil, newHostRecord("10.0.0.5"), newHostRecord("10.0.0.6"))
 
-	err := c.ReleaseAddress(testNetworkView, "", testSubnetV4, testHostname, logr.Discard())
+	err := c.ReleaseAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, logr.Discard())
 
 	// Deleting or updating one of the duplicates could release an address another claim still uses.
 	g.Expect(err).To(MatchError(ContainSubstring(`multiple (2) host records found for hostname "machine-1.example.com" in network view "my-view"`)))
@@ -326,7 +326,7 @@ func TestGetOrAllocateAddressReportsWriteErrors(t *testing.T) {
 			expectHostRecordLookup(connector, nil, tt.existing...)
 			tt.expectWrite(connector)
 
-			_, err := c.GetOrAllocateAddress(testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
+			_, err := c.GetOrAllocateAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
 
 			var reqErr RequestError
 			g.Expect(errors.As(err, &reqErr)).To(BeTrue())
@@ -344,7 +344,7 @@ func TestGetOrAllocateAddressFailsIfNoAddressWasAllocated(t *testing.T) {
 	connector.EXPECT().CreateObject(gomock.Any()).Return(testRef, nil)
 	expectHostRecordFetch(connector, "10.1.0.9")
 
-	_, err := c.GetOrAllocateAddress(testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
+	_, err := c.GetOrAllocateAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, "", logr.Discard())
 
 	g.Expect(err).To(MatchError(ContainSubstring("does not contain a matching IP address")))
 }
@@ -365,7 +365,7 @@ func TestReleaseAddressDoesNothingWithoutMatchingAddress(t *testing.T) {
 			c, connector, _ := newMockedClient(t)
 			expectHostRecordLookup(connector, tt.lookupErr, tt.records...)
 
-			g.Expect(c.ReleaseAddress(testNetworkView, "", testSubnetV4, testHostname, logr.Discard())).To(Succeed())
+			g.Expect(c.ReleaseAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, logr.Discard())).To(Succeed())
 		})
 	}
 }
@@ -376,7 +376,7 @@ func TestReleaseAddressFailsFor404WithoutWapiBody(t *testing.T) {
 	// A 404 from a proxy must not count as "no host record", otherwise the release reports success and the address leaks.
 	expectHostRecordLookup(connector, ibclient.NewNotFoundError(rawWapiError(404, "Not Found", "<html>not found</html>").Error()))
 
-	err := c.ReleaseAddress(testNetworkView, "", testSubnetV4, testHostname, logr.Discard())
+	err := c.ReleaseAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, logr.Discard())
 
 	var reqErr RequestError
 	g.Expect(errors.As(err, &reqErr)).To(BeTrue())
@@ -396,7 +396,7 @@ func TestReleaseAddressDeletesHostRecordWithoutRemainingAddresses(t *testing.T) 
 	expectHostRecordLookup(connector, nil, newHostRecord("10.0.0.5"))
 	connector.EXPECT().DeleteObject(testRef).Return(testRef, nil)
 
-	g.Expect(c.ReleaseAddress(testNetworkView, "", testSubnetV4, testHostname, logr.Discard())).To(Succeed())
+	g.Expect(c.ReleaseAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, logr.Discard())).To(Succeed())
 }
 
 func TestReleaseAddressKeepsRemainingAddresses(t *testing.T) {
@@ -423,7 +423,7 @@ func TestReleaseAddressKeepsRemainingAddresses(t *testing.T) {
 				return testRef, nil
 			})
 
-			g.Expect(c.ReleaseAddress(testNetworkView, "", tt.subnet, testHostname, logr.Discard())).To(Succeed())
+			g.Expect(c.ReleaseAddress(t.Context(), testNetworkView, "", tt.subnet, testHostname, logr.Discard())).To(Succeed())
 		})
 	}
 }
@@ -467,7 +467,7 @@ func TestReleaseAddressReportsErrors(t *testing.T) {
 				tt.expectWrite(connector)
 			}
 
-			err := c.ReleaseAddress(testNetworkView, "", testSubnetV4, testHostname, logr.Discard())
+			err := c.ReleaseAddress(t.Context(), testNetworkView, "", testSubnetV4, testHostname, logr.Discard())
 
 			var reqErr RequestError
 			g.Expect(errors.As(err, &reqErr)).To(BeTrue())

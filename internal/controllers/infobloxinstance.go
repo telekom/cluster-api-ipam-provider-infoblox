@@ -122,13 +122,13 @@ func (r *InfobloxInstanceReconciler) reconcile(ctx context.Context, instance *v1
 	}
 
 	// Assert that infoblox is reachable and the credentials are valid.
-	if err := ibcl.CheckConnection(); err != nil {
+	if err := ibcl.CheckConnection(ctx); err != nil {
 		return ctrl.Result{}, markFailedInfobloxRequest(instance, err, "", "the connection to Infoblox")
 	}
 
 	// Check default network view if specified
 	if instance.Spec.DefaultNetworkView != "" {
-		if ok, err := ibcl.CheckNetworkViewExists(instance.Spec.DefaultNetworkView); err != nil || !ok {
+		if ok, err := ibcl.CheckNetworkViewExists(ctx, instance.Spec.DefaultNetworkView); err != nil || !ok {
 			return ctrl.Result{}, markFailedInfobloxRequest(instance, err, v1alpha1.NetworkViewNotFoundReason,
 				fmt.Sprintf("default network view %q", instance.Spec.DefaultNetworkView))
 		}
@@ -136,7 +136,7 @@ func (r *InfobloxInstanceReconciler) reconcile(ctx context.Context, instance *v1
 
 	// Check default DNS view if specified
 	if instance.Spec.DefaultDNSView != "" {
-		if ok, err := ibcl.CheckDNSViewExists(instance.Spec.DefaultDNSView); err != nil || !ok {
+		if ok, err := ibcl.CheckDNSViewExists(ctx, instance.Spec.DefaultDNSView); err != nil || !ok {
 			return ctrl.Result{}, markFailedInfobloxRequest(instance, err, v1alpha1.DNSViewNotFoundReason,
 				fmt.Sprintf("default DNS view %q", instance.Spec.DefaultDNSView))
 		}

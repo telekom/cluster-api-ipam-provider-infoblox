@@ -72,27 +72,31 @@ type stubInfobloxClient struct{}
 
 var _ infoblox.Client = stubInfobloxClient{}
 
-func (stubInfobloxClient) GetOrAllocateAddress(_, _ string, _ netip.Prefix, _, _ string, _ logr.Logger) (netip.Addr, error) {
+func (stubInfobloxClient) GetOrAllocateAddress(_ context.Context, _, _ string, _ netip.Prefix, _, _ string, _ logr.Logger) (netip.Addr, error) {
 	return netip.MustParseAddr("10.0.0.2"), nil
 }
 
-func (stubInfobloxClient) IsAddressAssigned(_, _ string, _ netip.Addr) (bool, error) {
+func (stubInfobloxClient) IsAddressAssigned(_ context.Context, _, _ string, _ netip.Addr) (bool, error) {
 	return true, nil
 }
 
-func (stubInfobloxClient) ReleaseAddress(_, _ string, _ netip.Prefix, _ string, _ logr.Logger) error {
+func (stubInfobloxClient) ReleaseAddress(_ context.Context, _, _ string, _ netip.Prefix, _ string, _ logr.Logger) error {
 	return nil
 }
 
-func (stubInfobloxClient) CheckNetworkViewExists(_ string) (bool, error) { return true, nil }
-
-func (stubInfobloxClient) CheckDNSViewExists(_ string) (bool, error) { return true, nil }
-
-func (stubInfobloxClient) CheckNetworkExists(_ string, _ netip.Prefix) (bool, error) {
+func (stubInfobloxClient) CheckNetworkViewExists(_ context.Context, _ string) (bool, error) {
 	return true, nil
 }
 
-func (stubInfobloxClient) CheckConnection() error { return nil }
+func (stubInfobloxClient) CheckDNSViewExists(_ context.Context, _ string) (bool, error) {
+	return true, nil
+}
+
+func (stubInfobloxClient) CheckNetworkExists(_ context.Context, _ string, _ netip.Prefix) (bool, error) {
+	return true, nil
+}
+
+func (stubInfobloxClient) CheckConnection(_ context.Context) error { return nil }
 
 func (stubInfobloxClient) GetHostConfig() *infoblox.HostConfig { return &infoblox.HostConfig{} }
 

@@ -16,13 +16,13 @@ var _ = Describe("Infoblox Client", func() {
 
 	Context("CheckNetworkExists", func() {
 		It("returns true for an existing network", func() {
-			exists, err := testClient.CheckNetworkExists(testView, v4subnet1)
+			exists, err := testClient.CheckNetworkExists(ctx, testView, v4subnet1)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exists).To(BeTrue())
 		})
 
 		It("returns false for a network that does not exist", func() {
-			exists, err := testClient.CheckNetworkExists(testView, netip.MustParsePrefix("192.168.222.0/28"))
+			exists, err := testClient.CheckNetworkExists(ctx, testView, netip.MustParsePrefix("192.168.222.0/28"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exists).To(BeFalse())
 		})
@@ -31,13 +31,13 @@ var _ = Describe("Infoblox Client", func() {
 	// These pin down how the live WAPI reports missing objects, which the unit tests can only assume.
 	Context("CheckNetworkViewExists", func() {
 		It("returns true for an existing network view", func() {
-			exists, err := testClient.CheckNetworkViewExists(testView)
+			exists, err := testClient.CheckNetworkViewExists(ctx, testView)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exists).To(BeTrue())
 		})
 
 		It("returns false for a network view that does not exist", func() {
-			exists, err := testClient.CheckNetworkViewExists(testView + "-does-not-exist")
+			exists, err := testClient.CheckNetworkViewExists(ctx, testView+"-does-not-exist")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exists).To(BeFalse())
 		})
@@ -45,13 +45,13 @@ var _ = Describe("Infoblox Client", func() {
 
 	Context("CheckDNSViewExists", func() {
 		It("returns false for a DNS view that does not exist", func() {
-			exists, err := testClient.CheckDNSViewExists(testView + "-does-not-exist")
+			exists, err := testClient.CheckDNSViewExists(ctx, testView+"-does-not-exist")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(exists).To(BeFalse())
 		})
 
 		It("reports a missing name as a request error instead of a missing view", func() {
-			exists, err := testClient.CheckDNSViewExists("")
+			exists, err := testClient.CheckDNSViewExists(ctx, "")
 			Expect(exists).To(BeFalse())
 			var reqErr infoblox.RequestError
 			Expect(errors.As(err, &reqErr)).To(BeTrue(), "expected a RequestError, got %v", err)
@@ -62,7 +62,7 @@ var _ = Describe("Infoblox Client", func() {
 
 	Context("error reporting", func() {
 		It("reports a failing WAPI request with endpoint, operation and parsed WAPI error", func() {
-			_, err := testClient.GetOrAllocateAddress(testView, testView, netip.MustParsePrefix("192.168.222.0/28"),
+			_, err := testClient.GetOrAllocateAddress(ctx, testView, testView, netip.MustParsePrefix("192.168.222.0/28"),
 				"unallocatable."+domain, "", GinkgoLogr)
 
 			var reqErr infoblox.RequestError

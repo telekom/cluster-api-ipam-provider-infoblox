@@ -17,6 +17,7 @@ limitations under the License.
 package controllers
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/url"
@@ -106,7 +107,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		// A gomock controller scoped to the spec makes gomock verify the expected interactions when
 		// the spec ends instead of at the end of the whole suite.
 		instanceMock = ibmock.NewMockClient(gomock.NewController(GinkgoT()))
-		instanceMock.EXPECT().CheckConnection().DoAndReturn(func() error { return connErr }).AnyTimes()
+		instanceMock.EXPECT().CheckConnection(gomock.Any()).DoAndReturn(func(context.Context) error { return connErr }).AnyTimes()
 		reconciler = &InfobloxInstanceReconciler{
 			Client:            apiClient,
 			Scheme:            apiClient.Scheme(),
@@ -195,8 +196,8 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 			instance.Spec.DefaultNetworkView = "instance-view"
 			instance.Spec.DefaultDNSView = "instance-dns-view"
 			createCredentialsSecret(map[string]string{"username": "user", "password": "pass"})
-			instanceMock.EXPECT().CheckNetworkViewExists(gomock.Any()).Times(0)
-			instanceMock.EXPECT().CheckDNSViewExists(gomock.Any()).Times(0)
+			instanceMock.EXPECT().CheckNetworkViewExists(gomock.Any(), gomock.Any()).Times(0)
+			instanceMock.EXPECT().CheckDNSViewExists(gomock.Any(), gomock.Any()).Times(0)
 		})
 
 		It("should report a connection failure if Infoblox cannot be reached", func() {
@@ -231,7 +232,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		})
 
 		It("should set the instance to not ready if the view does not exist", func() {
-			instanceMock.EXPECT().CheckNetworkViewExists("instance-view").Return(false, nil).Times(1)
+			instanceMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "instance-view").Return(false, nil).Times(1)
 			createObj(instance)
 
 			expectCondition(metav1.ConditionFalse, v1alpha1.NetworkViewNotFoundReason,
@@ -239,7 +240,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		})
 
 		It("should set the instance to not ready and return an error if the view cannot be looked up", func() {
-			instanceMock.EXPECT().CheckNetworkViewExists("instance-view").
+			instanceMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "instance-view").
 				Return(false, wapiRejection).Times(1)
 			createObj(instance)
 
@@ -248,7 +249,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		})
 
 		It("should report a connection failure if Infoblox cannot be reached", func() {
-			instanceMock.EXPECT().CheckNetworkViewExists("instance-view").
+			instanceMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "instance-view").
 				Return(false, infoblox.RequestError{
 					Endpoint:  "infoblox.example:443",
 					Operation: "GetNetworkView",
@@ -262,7 +263,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		})
 
 		It("should set the instance to ready if the view exists", func() {
-			instanceMock.EXPECT().CheckNetworkViewExists("instance-view").Return(true, nil).Times(1)
+			instanceMock.EXPECT().CheckNetworkViewExists(gomock.Any(), "instance-view").Return(true, nil).Times(1)
 			createObj(instance)
 
 			expectCondition(metav1.ConditionTrue, v1alpha1.ConfigurationValidReason,
@@ -277,7 +278,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		})
 
 		It("should set the instance to not ready if the view does not exist", func() {
-			instanceMock.EXPECT().CheckDNSViewExists("instance-dns-view").Return(false, nil).Times(1)
+			instanceMock.EXPECT().CheckDNSViewExists(gomock.Any(), "instance-dns-view").Return(false, nil).Times(1)
 			createObj(instance)
 
 			expectCondition(metav1.ConditionFalse, v1alpha1.DNSViewNotFoundReason,
@@ -285,7 +286,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		})
 
 		It("should set the instance to not ready and return an error if the view cannot be looked up", func() {
-			instanceMock.EXPECT().CheckDNSViewExists("instance-dns-view").
+			instanceMock.EXPECT().CheckDNSViewExists(gomock.Any(), "instance-dns-view").
 				Return(false, wapiRejection).Times(1)
 			createObj(instance)
 
@@ -294,7 +295,7 @@ var _ = Describe("InfobloxInstanceReconciler", func() {
 		})
 
 		It("should set the instance to ready if the view exists", func() {
-			instanceMock.EXPECT().CheckDNSViewExists("instance-dns-view").Return(true, nil).Times(1)
+			instanceMock.EXPECT().CheckDNSViewExists(gomock.Any(), "instance-dns-view").Return(true, nil).Times(1)
 			createObj(instance)
 
 			expectCondition(metav1.ConditionTrue, v1alpha1.ConfigurationValidReason,

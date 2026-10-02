@@ -94,7 +94,7 @@ var _ = Describe("IP Address Management", func() {
 
 		DescribeTable("creates a new host record and allocates an IP",
 			func(subnet func() netip.Prefix) {
-				addr, err := testClient.GetOrAllocateAddress(testView, testView, subnet(), hostname, "", logger)
+				addr, err := testClient.GetOrAllocateAddress(ctx, testView, testView, subnet(), hostname, "", logger)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(subnet().Contains(addr)).To(BeTrue(), "expected %s to be in %s", addr, subnet())
 
@@ -108,14 +108,14 @@ var _ = Describe("IP Address Management", func() {
 		)
 
 		It("does nothing when releasing an address", func() {
-			Expect(testClient.ReleaseAddress(testView, testView, v4subnet1, hostname, logger)).To(Succeed())
+			Expect(testClient.ReleaseAddress(ctx, testView, testView, v4subnet1, hostname, logger)).To(Succeed())
 
 			_, err := ibObjMgr.GetHostRecord("", "", hostname, "", "")
 			Expect(infoblox.IsNotFoundError(err)).To(BeTrue(), "expected no host record, got %v", err)
 		})
 
 		It("reports an address as not assigned", func() {
-			assigned, err := testClient.IsAddressAssigned(testView, hostname, v4subnet1.Addr().Next())
+			assigned, err := testClient.IsAddressAssigned(ctx, testView, hostname, v4subnet1.Addr().Next())
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(assigned).To(BeFalse())
@@ -141,7 +141,7 @@ var _ = Describe("IP Address Management", func() {
 				hostRecord = createHostRecord(hostname, recordSubnet())
 				existing := addressesOf(hostRecord)
 
-				addr, err := testClient.GetOrAllocateAddress(testView, testView, requestSubnet(), hostname, "", logger)
+				addr, err := testClient.GetOrAllocateAddress(ctx, testView, testView, requestSubnet(), hostname, "", logger)
 
 				Expect(err).NotTo(HaveOccurred())
 				if wantExisting {
@@ -171,11 +171,11 @@ var _ = Describe("IP Address Management", func() {
 				hostRecord = createHostRecord(hostname, subnet())
 				addr := addressesOf(hostRecord)[0]
 
-				assigned, err := testClient.IsAddressAssigned(testView, hostname, addr)
+				assigned, err := testClient.IsAddressAssigned(ctx, testView, hostname, addr)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(assigned).To(BeTrue(), "expected %s to be assigned", addr)
 
-				assigned, err = testClient.IsAddressAssigned(testView, hostname, addr.Next())
+				assigned, err = testClient.IsAddressAssigned(ctx, testView, hostname, addr.Next())
 				Expect(err).NotTo(HaveOccurred())
 				Expect(assigned).To(BeFalse(), "expected %s not to be assigned", addr.Next())
 			},
@@ -187,7 +187,7 @@ var _ = Describe("IP Address Management", func() {
 			func(subnet func() netip.Prefix) {
 				hostRecord = createHostRecord(hostname, subnet())
 
-				Expect(testClient.ReleaseAddress(testView, testView, subnet(), hostname, logger)).To(Succeed())
+				Expect(testClient.ReleaseAddress(ctx, testView, testView, subnet(), hostname, logger)).To(Succeed())
 
 				expectHostRecordGone(hostRecord.Ref)
 				hrDeleted = true
@@ -200,7 +200,7 @@ var _ = Describe("IP Address Management", func() {
 			func(recordSubnet, releaseSubnet func() netip.Prefix) {
 				hostRecord = createHostRecord(hostname, recordSubnet())
 
-				Expect(testClient.ReleaseAddress(testView, testView, releaseSubnet(), hostname, logger)).To(Succeed())
+				Expect(testClient.ReleaseAddress(ctx, testView, testView, releaseSubnet(), hostname, logger)).To(Succeed())
 
 				Expect(addressesOf(getHostRecord(hostRecord.Ref))).To(ConsistOf(addressesOf(hostRecord)))
 			},
@@ -226,7 +226,7 @@ var _ = Describe("IP Address Management", func() {
 			func(recordSubnets func() []netip.Prefix, releaseSubnet func() netip.Prefix) {
 				hostRecord = createHostRecord(hostname, recordSubnets()...)
 
-				Expect(testClient.ReleaseAddress(testView, testView, releaseSubnet(), hostname, logger)).To(Succeed())
+				Expect(testClient.ReleaseAddress(ctx, testView, testView, releaseSubnet(), hostname, logger)).To(Succeed())
 
 				remaining := addressesOf(getHostRecord(hostRecord.Ref))
 				Expect(remaining).To(HaveLen(len(recordSubnets()) - 1))
@@ -275,7 +275,7 @@ var _ = Describe("IP Address Management", func() {
 			for i := range 5 {
 				name := fmt.Sprintf("full-%d.%s", i, domain)
 				hostnames = append(hostnames, name)
-				if _, err := testClient.GetOrAllocateAddress(testView, testView, subnet, name, "", logger); err != nil {
+				if _, err := testClient.GetOrAllocateAddress(ctx, testView, testView, subnet, name, "", logger); err != nil {
 					ExpectWithOffset(1, i).To(BeNumerically(">", 0), "expected at least one allocation before the network is full")
 					return subnet, err
 				}
@@ -301,7 +301,7 @@ var _ = Describe("IP Address Management", func() {
 				hostnames = append(hostnames, name)
 				createHostRecord(name, otherSubnet())
 
-				_, err := testClient.GetOrAllocateAddress(testView, testView, subnet, name, "", logger)
+				_, err := testClient.GetOrAllocateAddress(ctx, testView, testView, subnet, name, "", logger)
 
 				Expect(infoblox.IsNoAddressAvailableError(err)).To(BeTrue(), "expected a full network, got %v", err)
 			},

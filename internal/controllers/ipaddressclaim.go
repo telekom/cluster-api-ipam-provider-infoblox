@@ -264,7 +264,7 @@ func (h *InfobloxClaimHandler) EnsureAddress(ctx context.Context, address *ipamv
 	if address.Spec.Address == "" {
 		err = h.allocateNewAddress(ctx, logger, ibc, address, hostName)
 	} else {
-		err = h.verifyAllocatedAddress(logger, ibc, address, hostName, instanceName)
+		err = h.verifyAllocatedAddress(ctx, logger, ibc, address, hostName, instanceName)
 	}
 	if err != nil {
 		return nil, err
@@ -302,7 +302,7 @@ func (h *InfobloxClaimHandler) allocateNewAddress(ctx context.Context, logger lo
 			continue
 		}
 
-		allocatedAddr, err := ibc.GetOrAllocateAddress(h.pool.Spec.NetworkView, dnsView, subnet, hostName, h.pool.Spec.DNSZone, logger)
+		allocatedAddr, err := ibc.GetOrAllocateAddress(ctx, h.pool.Spec.NetworkView, dnsView, subnet, hostName, h.pool.Spec.DNSZone, logger)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("subnet %s: %w", subnet, err))
 			if infoblox.IsNoAddressAvailableError(err) {
@@ -343,7 +343,7 @@ func (h *InfobloxClaimHandler) allocateNewAddress(ctx context.Context, logger lo
 
 // verifyAllocatedAddress checks that the address of an existing IPAddress is still assigned to the claim's host in Infoblox.
 // A missing reservation is reported, not replaced: the IPAddress is immutable and the address is likely still in use.
-func (h *InfobloxClaimHandler) verifyAllocatedAddress(logger logr.Logger, ibc infoblox.Client, address *ipamv1.IPAddress, hostName, instanceName string) error {
+func (h *InfobloxClaimHandler) verifyAllocatedAddress(ctx context.Context, logger logr.Logger, ibc infoblox.Client, address *ipamv1.IPAddress, hostName, instanceName string) error {
 	addr, err := netip.ParseAddr(address.Spec.Address)
 	if err != nil {
 		err = fmt.Errorf("IPAddress %q holds an invalid address %q: %w", address.Name, address.Spec.Address, err)
@@ -362,7 +362,7 @@ func (h *InfobloxClaimHandler) verifyAllocatedAddress(logger logr.Logger, ibc in
 		networkView = address.Annotations[networkViewAnnotation]
 	}
 
-	assigned, err := ibc.IsAddressAssigned(networkView, hostName, addr)
+	assigned, err := ibc.IsAddressAssigned(ctx, networkView, hostName, addr)
 	if err != nil {
 		err = fmt.Errorf("failed to verify address %s of IPAddress %q in Infoblox: %w", addr, address.Name, err)
 		conditions.Set(h.claim, metav1.Condition{
@@ -451,7 +451,7 @@ func (h *InfobloxClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result
 		}
 	}
 
-	err = ibc.ReleaseAddress(networkView, dnsView, subnet, hostName, logger)
+	err = ibc.ReleaseAddress(ctx, networkView, dnsView, subnet, hostName, logger)
 	if err != nil {
 		return releaseFailed(fmt.Errorf("failed to release address %s of host %q: %w", address.Spec.Address, hostName, err))
 	}
