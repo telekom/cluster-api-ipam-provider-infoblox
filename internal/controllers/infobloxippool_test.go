@@ -18,6 +18,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"testing"
 	"time"
@@ -39,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // cacheTimeout bounds the wait for the informer cache to observe an object the reconciler lists
@@ -242,6 +244,39 @@ var _ = Describe("InfobloxIPPoolReconciler", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(getPool().Spec.NetworkView).To(Equal("instance-view"))
 			Expect(getPool()).To(haveReadyCondition(metav1.ConditionTrue, v1alpha1.ReadyReason))
+		})
+
+		It("should report an invalid configuration without a request if the instance has no default either", func() {
+			pool.Spec.NetworkView = ""
+			poolMock.EXPECT().GetHostConfig().Return(&infoblox.HostConfig{}).Times(1)
+			poolMock.EXPECT().CheckNetworkViewExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckDNSViewExists(gomock.Any(), gomock.Any()).Times(0)
+			poolMock.EXPECT().CheckNetworkExists(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			createPool()
+
+			_, err := reconcileValidatedPool()
+
+			// Terminal: the watch on the instance reconciles the pool again when the instance gets a default.
+			Expect(err).To(MatchError(ContainSubstring(`neither the pool nor its InfobloxInstance "` + instanceName + `" set a network view`)))
+			Expect(errors.Is(err, reconcile.TerminalError(nil))).To(BeTrue())
+			Expect(getPool()).To(haveReadyCondition(metav1.ConditionFalse, v1alpha1.ConfigurationInvalidReason))
+		})
+	})
+
+	When("an InfobloxInstance changes", func() {
+		It("should reconcile each pool that refers to it", func() {
+			createPool()
+			other := pool.DeepCopy()
+			other.ObjectMeta = metav1.ObjectMeta{Name: "other-pool", Namespace: namespace}
+			other.Spec.InstanceRef.Name = "other-instance"
+			Expect(apiClient.Create(ctx, other)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(apiClient.Delete(ctx, other))).To(Succeed())
+			})
+
+			requests := reconciler.infobloxInstanceToPools(ctx, &v1alpha1.InfobloxInstance{ObjectMeta: metav1.ObjectMeta{Name: instanceName}})
+
+			Expect(requests).To(ConsistOf(reconcile.Request{NamespacedName: poolKey}))
 		})
 	})
 

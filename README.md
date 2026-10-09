@@ -85,6 +85,8 @@ Now, whenever `IPAddressClaim` that references `example-pool` will be created, a
 
 If multiple subnets are specified, the host record will be created in the first subnet with available IP addresses.
 
+Every pool needs a network view: either its own `spec.networkView`, or the `spec.defaultNetworkView` of its `InfobloxInstance`. Without one, the pool does not become ready (`ConfigurationInvalid`).
+
 > [!NOTE]
 > You can find all the example files described above in [config/samples](./config/samples).
 
@@ -106,7 +108,7 @@ The DNS view is determined in the following priority order:
 1. **Pool.spec.dnsView** - if explicitly set on the pool
 2. **Instance.spec.defaultDNSView** - if not set on pool but set on the instance  
 3. **Derived from networkView** - if neither is set, follows the pattern:
-   - If `networkView` is `"default"` or empty → DNS view is `"default"`
+   - If `networkView` is `"default"` → DNS view is `"default"`
    - Otherwise → DNS view is `"default.<networkView>"` (e.g., `networkView: "production"` → DNS view `"default.production"`)
 
 The DNS view is only used, and only checked for existence, if the pool has a `dnsZone`. Without one, host records are created with DNS disabled.

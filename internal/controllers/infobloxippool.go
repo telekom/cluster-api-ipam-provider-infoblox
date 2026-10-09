@@ -34,9 +34,13 @@ import (
 	"sigs.k8s.io/cluster-api/util/conditions"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 const (
@@ -67,9 +71,30 @@ type InfobloxIPPoolReconciler struct {
 // SetupWithManager sets up the controller with the Manager.
 func (r *InfobloxIPPoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		// Uncomment the following line adding a pointer to an instance of the controlled resource as an argument
 		For(&v1alpha1.InfobloxIPPool{}).
+		// A pool takes its defaults from its instance, so a spec change of the instance validates the pool again.
+		Watches(
+			&v1alpha1.InfobloxInstance{},
+			handler.EnqueueRequestsFromMapFunc(r.infobloxInstanceToPools),
+			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
+		).
 		Complete(r)
+}
+
+// infobloxInstanceToPools maps an InfobloxInstance to requests for all pools that refer to it.
+func (r *InfobloxIPPoolReconciler) infobloxInstanceToPools(ctx context.Context, obj client.Object) []reconcile.Request {
+	pools := &v1alpha1.InfobloxIPPoolList{}
+	if err := r.Client.List(ctx, pools); err != nil {
+		log.FromContext(ctx).Error(err, "failed to list InfobloxIPPools for InfobloxInstance", "name", obj.GetName())
+		return nil
+	}
+	var requests []reconcile.Request
+	for i := range pools.Items {
+		if pools.Items[i].Spec.InstanceRef.Name == obj.GetName() {
+			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&pools.Items[i])})
+		}
+	}
+	return requests
 }
 
 // Reconcile an InfobloxIPPool.
@@ -162,6 +187,16 @@ func (r *InfobloxIPPoolReconciler) reconcile(ctx context.Context, pool *v1alpha1
 
 	if pool.Spec.NetworkView == "" {
 		pool.Spec.NetworkView = ibclient.GetHostConfig().DefaultNetworkView
+	}
+	if pool.Spec.NetworkView == "" {
+		err := fmt.Errorf("neither the pool nor its InfobloxInstance %q set a network view", pool.Spec.InstanceRef.Name)
+		conditions.Set(pool, metav1.Condition{
+			Type:    clusterv1.ReadyCondition,
+			Status:  metav1.ConditionFalse,
+			Reason:  v1alpha1.ConfigurationInvalidReason,
+			Message: err.Error(),
+		})
+		return reconcile.TerminalError(err)
 	}
 
 	if ok, err := ibclient.CheckNetworkViewExists(ctx, pool.Spec.NetworkView); err != nil || !ok {
