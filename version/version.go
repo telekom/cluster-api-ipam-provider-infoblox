@@ -6,6 +6,9 @@ import (
 	"runtime"
 )
 
+// OperatorName is the name of the operator, e.g. its user agent towards Infoblox and the API server.
+const OperatorName = "cluster-api-ipam-provider-infoblox"
+
 var (
 	gitMajor     string // major version, always numeric
 	gitMinor     string // minor version, numeric possibly followed by "+"
