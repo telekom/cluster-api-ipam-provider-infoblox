@@ -386,7 +386,7 @@ func TestReleaseAddressFailsFor404WithoutWapiBody(t *testing.T) {
 	g.Expect(httpErr.StatusCode).To(Equal(404))
 	g.Expect(IsWapiError(err)).To(BeFalse())
 	g.Expect(IsNotFoundError(err)).To(BeFalse())
-	g.Expect(err).To(MatchError(`failed to get Infoblox host record: infoblox "ib.example.com:8443" GetHostRecord ` +
+	g.Expect(err).To(MatchError(`failed to get Infoblox host record: infoblox "` + c.endpoint() + `" GetHostRecord ` +
 		`[name="machine-1.example.com" network_view="my-view"]: HTTP error 404 (Not Found)`))
 }
 

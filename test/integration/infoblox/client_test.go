@@ -50,13 +50,10 @@ var _ = Describe("Infoblox Client", func() {
 			Expect(exists).To(BeFalse())
 		})
 
-		It("reports a missing name as a request error instead of a missing view", func() {
+		It("rejects an empty name without a request", func() {
 			exists, err := testClient.CheckDNSViewExists(ctx, "")
 			Expect(exists).To(BeFalse())
-			var reqErr infoblox.RequestError
-			Expect(errors.As(err, &reqErr)).To(BeTrue(), "expected a RequestError, got %v", err)
-			Expect(reqErr.Operation).To(Equal("GetDNSView"))
-			Expect(err).To(MatchError(ContainSubstring("DNS view's name is required")))
+			Expect(err).To(MatchError("DNS view name is empty"))
 		})
 	})
 

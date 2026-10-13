@@ -131,6 +131,52 @@ func TestHTTPErrorMessage(t *testing.T) {
 	}
 }
 
+func TestHTTPErrorMessageUsesTheContentType(t *testing.T) {
+	tests := []struct {
+		name string
+		err  HTTPError
+		want string
+	}{
+		{
+			name: "plain text",
+			err:  HTTPError{StatusCode: 400, ContentType: "text/plain; charset=utf-8", Body: "Version 9.9 not supported"},
+			want: "HTTP error 400 (Bad Request): Version 9.9 not supported",
+		},
+		{
+			name: "JSON",
+			err:  HTTPError{StatusCode: 500, ContentType: "application/json", Body: `{"foo": "bar"}`},
+			want: `HTTP error 500 (Internal Server Error): {"foo": "bar"}`,
+		},
+		{
+			name: "HTML that a sniff would take for text",
+			err:  HTTPError{StatusCode: 502, ContentType: "text/html", Body: "bad gateway"},
+			want: "HTTP error 502 (Bad Gateway)",
+		},
+		{
+			name: "invalid Content-Type",
+			err:  HTTPError{StatusCode: 502, ContentType: "/", Body: "bad gateway"},
+			want: "HTTP error 502 (Bad Gateway)",
+		},
+		{
+			name: "success status with an unusable body",
+			err:  HTTPError{StatusCode: 200, ContentType: "text/plain", Body: "maintenance"},
+			want: "invalid response body (HTTP 200 OK): maintenance",
+		},
+		{
+			name: "body too large",
+			err:  HTTPError{StatusCode: 502, ContentType: "text/plain", Err: errResponseBodyTooLarge},
+			want: "HTTP error 502 (Bad Gateway): response body larger than 10 MiB",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+
+			g.Expect(tt.err).To(MatchError(tt.want))
+		})
+	}
+}
+
 func TestParseResponseErrorExtractsResponseDetails(t *testing.T) {
 	g := NewWithT(t)
 	raw := rawWapiError(400, "Bad Request", wapiErrorContents)
@@ -161,7 +207,7 @@ func TestParseResponseErrorFallsBackToErrorFieldWithoutText(t *testing.T) {
 
 func TestParseResponseErrorKeepsNotFoundErrorsDetectable(t *testing.T) {
 	g := NewWithT(t)
-	raw := ibclient.NewNotFoundError(rawWapiError(404, "Not Found", wapiErrorContents).Error())
+	raw := ibclient.NewNotFoundError(rawWapiError(404, "Not Found", t12ReferenceNotFound).Error())
 
 	err := parseResponseError(raw)
 
@@ -247,8 +293,11 @@ func TestIsTransportError(t *testing.T) {
 
 func TestIsNotFoundError(t *testing.T) {
 	notFound := ibclient.NewNotFoundError("not found")
-	wapiNotFound := ibclient.NewNotFoundError(rawWapiError(404, "Not Found", wapiErrorContents).Error())
+	wapiNotFound := ibclient.NewNotFoundError(rawWapiError(404, "Not Found", t12ReferenceNotFound).Error())
+	wapi404OtherCode := ibclient.NewNotFoundError(rawWapiError(404, "Not Found", wapiErrorContents).Error())
 	proxyNotFound := ibclient.NewNotFoundError(rawWapiError(404, "Not Found", "<html>not found</html>").Error())
+	ownWapiNotFound := newResponseError(404, "application/json", []byte(t12ReferenceNotFound), nil)
+	ownProxyNotFound := newResponseError(404, "text/html", []byte("<html>not found</html>"), nil)
 	tests := []struct {
 		name string
 		err  error
@@ -260,8 +309,11 @@ func TestIsNotFoundError(t *testing.T) {
 		{name: "not found error inside a request error", err: newRequestError(notFound, "host:443", "Op", nil), want: true},
 		{name: "404 with WAPI body", err: wapiNotFound, want: true},
 		{name: "404 with WAPI body inside a request error", err: newRequestError(wapiNotFound, "host:443", "Op", nil), want: true},
+		{name: "404 with another WAPI code", err: newRequestError(wapi404OtherCode, "host:443", "Op", nil), want: false},
 		{name: "404 without WAPI body", err: proxyNotFound, want: false},
 		{name: "404 without WAPI body inside a request error", err: newRequestError(proxyNotFound, "host:443", "Op", nil), want: false},
+		{name: "404 with WAPI body of the own request path", err: newRequestError(ownWapiNotFound, "host:443", "Op", nil), want: true},
+		{name: "404 without WAPI body of the own request path", err: newRequestError(ownProxyNotFound, "host:443", "Op", nil), want: false},
 		{name: "untyped error ending in not found", err: errors.New("network view 'x' not found"), want: false},
 		{name: "other error", err: errors.New("boom"), want: false},
 	}
