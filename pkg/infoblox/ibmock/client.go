@@ -147,15 +147,15 @@ func (mr *MockClientMockRecorder) IsAddressAssigned(ctx, networkView, hostname, 
 }
 
 // ReleaseAddress mocks base method.
-func (m *MockClient) ReleaseAddress(ctx context.Context, networkView, dnsView string, subnet netip.Prefix, hostname string, logger logr.Logger) error {
+func (m *MockClient) ReleaseAddress(ctx context.Context, networkView, hostname string, addr netip.Addr, logger logr.Logger) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReleaseAddress", ctx, networkView, dnsView, subnet, hostname, logger)
+	ret := m.ctrl.Call(m, "ReleaseAddress", ctx, networkView, hostname, addr, logger)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // ReleaseAddress indicates an expected call of ReleaseAddress.
-func (mr *MockClientMockRecorder) ReleaseAddress(ctx, networkView, dnsView, subnet, hostname, logger any) *gomock.Call {
+func (mr *MockClientMockRecorder) ReleaseAddress(ctx, networkView, hostname, addr, logger any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseAddress", reflect.TypeOf((*MockClient)(nil).ReleaseAddress), ctx, networkView, dnsView, subnet, hostname, logger)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseAddress", reflect.TypeOf((*MockClient)(nil).ReleaseAddress), ctx, networkView, hostname, addr, logger)
 }

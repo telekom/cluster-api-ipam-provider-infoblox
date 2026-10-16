@@ -108,7 +108,7 @@ var _ = Describe("IP Address Management", func() {
 		)
 
 		It("does nothing when releasing an address", func() {
-			Expect(testClient.ReleaseAddress(ctx, testView, testView, v4subnet1, hostname, logger)).To(Succeed())
+			Expect(testClient.ReleaseAddress(ctx, testView, hostname, v4subnet1.Addr().Next(), logger)).To(Succeed())
 
 			_, err := ibObjMgr.GetHostRecord("", "", hostname, "", "")
 			Expect(infoblox.IsNotFoundError(err)).To(BeTrue(), "expected no host record, got %v", err)
@@ -187,7 +187,7 @@ var _ = Describe("IP Address Management", func() {
 			func(subnet func() netip.Prefix) {
 				hostRecord = createHostRecord(hostname, subnet())
 
-				Expect(testClient.ReleaseAddress(ctx, testView, testView, subnet(), hostname, logger)).To(Succeed())
+				Expect(testClient.ReleaseAddress(ctx, testView, hostname, addressesOf(hostRecord)[0], logger)).To(Succeed())
 
 				expectHostRecordGone(hostRecord.Ref)
 				hrDeleted = true
@@ -196,11 +196,11 @@ var _ = Describe("IP Address Management", func() {
 			Entry("IPv6", func() netip.Prefix { return v6subnet1 }),
 		)
 
-		DescribeTable("does not change the host record when releasing an address in a different subnet",
+		DescribeTable("does not change the host record when releasing an address it does not hold",
 			func(recordSubnet, releaseSubnet func() netip.Prefix) {
 				hostRecord = createHostRecord(hostname, recordSubnet())
 
-				Expect(testClient.ReleaseAddress(ctx, testView, testView, releaseSubnet(), hostname, logger)).To(Succeed())
+				Expect(testClient.ReleaseAddress(ctx, testView, hostname, releaseSubnet().Addr().Next(), logger)).To(Succeed())
 
 				Expect(addressesOf(getHostRecord(hostRecord.Ref))).To(ConsistOf(addressesOf(hostRecord)))
 			},
@@ -225,8 +225,14 @@ var _ = Describe("IP Address Management", func() {
 		DescribeTable("keeps the host record and only removes the released address",
 			func(recordSubnets func() []netip.Prefix, releaseSubnet func() netip.Prefix) {
 				hostRecord = createHostRecord(hostname, recordSubnets()...)
+				var released netip.Addr
+				for _, addr := range addressesOf(hostRecord) {
+					if releaseSubnet().Contains(addr) {
+						released = addr
+					}
+				}
 
-				Expect(testClient.ReleaseAddress(ctx, testView, testView, releaseSubnet(), hostname, logger)).To(Succeed())
+				Expect(testClient.ReleaseAddress(ctx, testView, hostname, released, logger)).To(Succeed())
 
 				remaining := addressesOf(getHostRecord(hostRecord.Ref))
 				Expect(remaining).To(HaveLen(len(recordSubnets()) - 1))

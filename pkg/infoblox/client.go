@@ -21,23 +21,18 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
-	ibclient "github.com/infobloxopen/infoblox-go-client/v2"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/version"
 )
 
 //+kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 
 //go:generate go run go.uber.org/mock/mockgen -destination=ibmock/client.go -package=ibmock . Client
-//go:generate go run go.uber.org/mock/mockgen -destination=ibclientmock/connector.go -package=ibclientmock -mock_names=IBConnector=MockConnector github.com/infobloxopen/infoblox-go-client/v2 IBConnector
 
 const (
 	secretKeyUsername   = "username"
 	secretKeyPassowrd   = "password"
 	secretKeyClientCert = "clientCert"
 	secretKeyClientKey  = "clientKey"
-
-	// requestTimeoutSeconds is in seconds because ibclient multiplies it by time.Second itself.
-	requestTimeoutSeconds = 30
 )
 
 // Client is a wrapper around the infoblox client that can allocate and release addresses indempotently.
@@ -46,8 +41,8 @@ type Client interface {
 	GetOrAllocateAddress(ctx context.Context, networkView, dnsView string, subnet netip.Prefix, hostname, zone string, logger logr.Logger) (netip.Addr, error)
 	// IsAddressAssigned reports whether the host record of a given hostname holds the given address. It never allocates.
 	IsAddressAssigned(ctx context.Context, networkView, hostname string, addr netip.Addr) (bool, error)
-	// ReleaseAddress releases an address for a given hostname.
-	ReleaseAddress(ctx context.Context, networkView, dnsView string, subnet netip.Prefix, hostname string, logger logr.Logger) error
+	// ReleaseAddress releases the given address of a given hostname.
+	ReleaseAddress(ctx context.Context, networkView, hostname string, addr netip.Addr, logger logr.Logger) error
 	// CheckNetworkViewExists checks if Infoblox network view exists
 	CheckNetworkViewExists(ctx context.Context, view string) (bool, error)
 	// CheckDNSViewExists checks if Infoblox DNS view exists
@@ -60,8 +55,6 @@ type Client interface {
 }
 
 type client struct {
-	// connector sends the host record requests until they move to the own request path.
-	connector  ibclient.IBConnector
 	httpClient *http.Client
 	hc         HostConfig
 	username   string
@@ -117,40 +110,7 @@ func NewClient(config Config) (Client, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	hc := ibclient.HostConfig{
-		Host:    config.Host,
-		Port:    config.Port,
-		Version: config.Version,
-	}
-	ac := ibclient.AuthConfig{
-		Username:   config.Username,
-		Password:   config.Password,
-		ClientCert: config.ClientCert,
-		ClientKey:  config.ClientKey,
-	}
-	tlsVerify := "true"
-	if config.DisableTLSVerification {
-		tlsVerify = "false"
-	} else if config.CustomCAPath != "" {
-		tlsVerify = config.CustomCAPath
-	}
-
-	rb := &ibclient.WapiRequestBuilder{}
-	rq := &ibclient.WapiHttpRequestor{}
-	tc := ibclient.NewTransportConfig(tlsVerify, requestTimeoutSeconds, 5)
-	// ibclient silently disables verification if it cannot load the CA file.
-	if !config.DisableTLSVerification && !tc.SslVerify {
-		return nil, fmt.Errorf("failed to enable TLS verification with custom CA file %q", config.CustomCAPath)
-	}
-	con, err := ibclient.NewConnector(hc, ac, tc, rb, rq)
-	if err != nil {
-		// does not happen with the current infoblox-go-client
-		return nil, err
-	}
-
 	return &client{
-		connector:  con,
 		httpClient: httpClient,
 		hc:         config.HostConfig,
 		username:   config.Username,
@@ -219,13 +179,6 @@ func (c *client) requestError(err error, method, objectType string, args url.Val
 	return newRequestError(err, c.endpoint(), method+" "+objectType, params)
 }
 
-func (c *client) wrapAsRequestError(err error, operation string, params map[string]string) error {
-	if err == nil {
-		return nil
-	}
-	return newRequestError(err, c.endpoint(), operation, params)
-}
-
 // endpoint returns the host and port of the Infoblox API.
 func (c *client) endpoint() string {
 	port := c.hc.Port
@@ -236,7 +189,7 @@ func (c *client) endpoint() string {
 }
 
 const (
-	requestTimeout = requestTimeoutSeconds * time.Second
+	requestTimeout = 30 * time.Second
 
 	// maxResponseBodyBytes is the most the client reads of a response body.
 	maxResponseBodyBytes = 10 << 20
@@ -258,7 +211,7 @@ func newHTTPClient(config Config) (*http.Client, error) {
 		}
 		tlsConfig.RootCAs = roots
 	}
-	if config.ClientCert != nil && config.ClientKey != nil {
+	if len(config.ClientCert) > 0 && len(config.ClientKey) > 0 {
 		cert, err := tls.X509KeyPair(config.ClientCert, config.ClientKey)
 		if err != nil {
 			return nil, fmt.Errorf("invalid client certificate or key: %w", err)
@@ -292,7 +245,7 @@ func loadCAFile(path string) (*x509.CertPool, error) {
 	return roots, nil
 }
 
-// request sends exactly one WAPI request and decodes a successful response into result, unless result is nil.
+// request sends exactly one WAPI request and decodes a successful response into result.
 // path is an object type, or an object reference as Infoblox returns it, which is already escaped.
 //
 // The error is a transport error, a WapiError, or an HTTPError for a response without a WAPI error body.
@@ -351,9 +304,6 @@ func (c *client) request(ctx context.Context, method, path string, query url.Val
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return newResponseError(resp.StatusCode, contentType, data, nil)
-	}
-	if result == nil {
-		return nil
 	}
 	if err := json.Unmarshal(data, result); err != nil {
 		return HTTPError{StatusCode: resp.StatusCode, ContentType: contentType, Body: strings.TrimSpace(string(data)), Err: err}

@@ -54,7 +54,6 @@ const (
 	// The following annotations record on an IPAddress where in Infoblox its reservation lives.
 	infobloxInstanceAnnotation = "ipam.cluster.x-k8s.io/infoblox-instance"
 	networkViewAnnotation      = "ipam.cluster.x-k8s.io/network-view"
-	dnsViewAnnotation          = "ipam.cluster.x-k8s.io/dns-view"
 )
 
 // GetInfobloxClientForInstanceFn resolves the Infoblox client for the instance a pool refers to.
@@ -314,7 +313,7 @@ func (h *InfobloxClaimHandler) allocateNewAddress(ctx context.Context, logger lo
 		address.Spec.Address = allocatedAddr.String()
 		address.Spec.Prefix = ptr.To(int32(subnet.Bits())) //nolint:gosec // subnet prefix bits are always 0-128
 		address.Spec.Gateway = sub.Gateway
-		setProvenanceAnnotations(address, h.pool.Spec.InstanceRef.Name, h.pool.Spec.NetworkView, dnsView)
+		setProvenanceAnnotations(address, h.pool.Spec.InstanceRef.Name, h.pool.Spec.NetworkView)
 
 		logger.Info("new address allocated", "address", address.Spec.Address)
 		return nil
@@ -387,8 +386,7 @@ func (h *InfobloxClaimHandler) verifyAllocatedAddress(ctx context.Context, logge
 
 	// Addresses allocated before the annotations were introduced get them now. They were checked against the pool's instance.
 	if !annotated {
-		dnsView := determineDNSView(h.pool.Spec.DNSView, ibc.GetHostConfig().DefaultDNSView, h.pool.Spec.NetworkView)
-		setProvenanceAnnotations(address, h.pool.Spec.InstanceRef.Name, h.pool.Spec.NetworkView, dnsView)
+		setProvenanceAnnotations(address, h.pool.Spec.InstanceRef.Name, h.pool.Spec.NetworkView)
 	}
 	logger.V(1).Info("address verification successful", "address", address.Spec.Address)
 	return nil
@@ -420,12 +418,12 @@ func (h *InfobloxClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result
 		return nil, err
 	}
 
-	subnet, err := allocatedSubnet(address)
+	addr, err := netip.ParseAddr(address.Spec.Address)
 	if err != nil {
-		return releaseFailed(err)
+		return releaseFailed(fmt.Errorf("IPAddress %q holds an invalid address %q: %w", address.Name, address.Spec.Address, err))
 	}
 
-	instanceName, networkView, dnsView, ibc, err := h.releaseCoordinates(ctx, address)
+	instanceName, networkView, err := h.releaseCoordinates(address)
 	if err != nil {
 		return releaseFailed(err)
 	}
@@ -437,23 +435,19 @@ func (h *InfobloxClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result
 
 	logger = logger.WithValues(
 		"instance", instanceName,
-		"address", address.Spec.Address,
+		"address", addr,
 		"networkView", networkView,
-		"dnsView", dnsView,
-		"subnet", subnet,
 		"hostname", hostName,
 	)
 
-	if ibc == nil {
-		ibc, err = h.newIBClient(ctx, instanceName)
-		if err != nil {
-			return releaseFailed(err)
-		}
+	ibc, err := h.newIBClient(ctx, instanceName)
+	if err != nil {
+		return releaseFailed(err)
 	}
 
-	err = ibc.ReleaseAddress(ctx, networkView, dnsView, subnet, hostName, logger)
+	err = ibc.ReleaseAddress(ctx, networkView, hostName, addr, logger)
 	if err != nil {
-		return releaseFailed(fmt.Errorf("failed to release address %s of host %q: %w", address.Spec.Address, hostName, err))
+		return releaseFailed(fmt.Errorf("failed to release address %s of host %q: %w", addr, hostName, err))
 	}
 
 	logger.Info("Successfully released address")
@@ -474,50 +468,22 @@ func (h *InfobloxClaimHandler) allocatedAddress(ctx context.Context) (*ipamv1.IP
 	return address, nil
 }
 
-// allocatedSubnet reconstructs the subnet an address was allocated from out of its address and prefix,
-// as the pool may no longer contain that subnet.
-func allocatedSubnet(address *ipamv1.IPAddress) (netip.Prefix, error) {
-	addr, err := netip.ParseAddr(address.Spec.Address)
-	if err != nil {
-		return netip.Prefix{}, fmt.Errorf("IPAddress %q holds an invalid address %q: %w", address.Name, address.Spec.Address, err)
-	}
-	if address.Spec.Prefix == nil {
-		return netip.Prefix{}, fmt.Errorf("IPAddress %q has no prefix length recorded", address.Name)
-	}
-	prefix := netip.PrefixFrom(addr, int(*address.Spec.Prefix)).Masked()
-	if !prefix.IsValid() {
-		return netip.Prefix{}, fmt.Errorf("IPAddress %q: address %s with prefix length %d does not form a valid subnet", address.Name, addr, *address.Spec.Prefix)
-	}
-	return prefix, nil
-}
-
-// releaseCoordinates returns the Infoblox instance, network view and DNS view to release against, as recorded on
-// the IPAddress, falling back to the pool for addresses allocated before these were recorded. In the fallback, it
-// also returns the client of the pool's instance, which it needs for the default DNS view.
-func (h *InfobloxClaimHandler) releaseCoordinates(ctx context.Context, address *ipamv1.IPAddress) (instanceName, networkView, dnsView string, ibc infoblox.Client, err error) {
+// releaseCoordinates returns the Infoblox instance and network view to release against, as recorded on the
+// IPAddress, falling back to the pool for addresses allocated before these were recorded.
+func (h *InfobloxClaimHandler) releaseCoordinates(address *ipamv1.IPAddress) (instanceName, networkView string, err error) {
 	instanceName = address.Annotations[infobloxInstanceAnnotation]
 	networkView = address.Annotations[networkViewAnnotation]
-	dnsView = address.Annotations[dnsViewAnnotation]
-	if instanceName != "" && networkView != "" && dnsView != "" {
-		return instanceName, networkView, dnsView, nil, nil
+	if instanceName != "" && networkView != "" {
+		return instanceName, networkView, nil
 	}
 
 	if h.pool == nil || h.pool.Spec.NetworkView == "" {
-		return "", "", "", nil, fmt.Errorf(
-			"cannot determine the Infoblox views this address was allocated from: it predates the annotations "+
-				"recording them, and pool %q is gone or no longer describes an allocation. Restore it to let deletion proceed",
+		return "", "", fmt.Errorf(
+			"cannot determine the Infoblox instance and network view this address was allocated from: it predates the "+
+				"annotations recording them, and pool %q is gone or no longer describes an allocation. Restore it to let deletion proceed",
 			h.claim.Spec.PoolRef.Name)
 	}
-	ibc, err = h.newIBClient(ctx, h.pool.Spec.InstanceRef.Name)
-	if err != nil {
-		return "", "", "", nil, err
-	}
-
-	return h.pool.Spec.InstanceRef.Name,
-		h.pool.Spec.NetworkView,
-		determineDNSView(h.pool.Spec.DNSView, ibc.GetHostConfig().DefaultDNSView, h.pool.Spec.NetworkView),
-		ibc,
-		nil
+	return h.pool.Spec.InstanceRef.Name, h.pool.Spec.NetworkView, nil
 }
 
 // GetPool returns the pool fetched by FetchPool.
@@ -590,11 +556,10 @@ func NewHostnameResolver(cl client.Client, _ *ipamv1.IPAddressClaim) (hostname.R
 
 // setProvenanceAnnotations records on an IPAddress where in Infoblox its reservation lives, so releasing it does not
 // depend on the pool, which may have changed or be gone by then.
-func setProvenanceAnnotations(address *ipamv1.IPAddress, instance, networkView, dnsView string) {
+func setProvenanceAnnotations(address *ipamv1.IPAddress, instance, networkView string) {
 	if address.Annotations == nil {
 		address.Annotations = map[string]string{}
 	}
 	address.Annotations[infobloxInstanceAnnotation] = instance
 	address.Annotations[networkViewAnnotation] = networkView
-	address.Annotations[dnsViewAnnotation] = dnsView
 }

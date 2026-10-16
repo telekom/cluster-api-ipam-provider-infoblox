@@ -64,7 +64,7 @@ var _ = Describe("Infoblox Client", func() {
 
 			var reqErr infoblox.RequestError
 			Expect(errors.As(err, &reqErr)).To(BeTrue(), "expected a RequestError, got %v", err)
-			Expect(reqErr.Operation).To(Equal("CreateHostRecord"))
+			Expect(reqErr.Operation).To(Equal("POST record:host"))
 			Expect(reqErr.Endpoint).To(HaveSuffix(":" + getInfobloxTestEnvVar("port", "443")))
 			var wapiErr infoblox.WapiError
 			Expect(errors.As(err, &wapiErr)).To(BeTrue(), "expected a parsed WAPI error, got %v", err)

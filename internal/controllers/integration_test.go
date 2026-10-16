@@ -80,7 +80,7 @@ func (stubInfobloxClient) IsAddressAssigned(_ context.Context, _, _ string, _ ne
 	return true, nil
 }
 
-func (stubInfobloxClient) ReleaseAddress(_ context.Context, _, _ string, _ netip.Prefix, _ string, _ logr.Logger) error {
+func (stubInfobloxClient) ReleaseAddress(_ context.Context, _, _ string, _ netip.Addr, _ logr.Logger) error {
 	return nil
 }
 

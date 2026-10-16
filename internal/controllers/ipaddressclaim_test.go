@@ -168,10 +168,10 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 	}
 
 	// expectReleaseSucceeds asserts that the address of the claim under test is released against
-	// Infoblox, with the pool's view and subnet and the claim's hostname.
+	// Infoblox, with the recorded network view, the claim's hostname and the address of the IPAddress.
 	expectReleaseSucceeds := func() {
 		infobloxMock.EXPECT().
-			ReleaseAddress(gomock.Any(), "default", "default", netip.MustParsePrefix("10.0.0.0/24"), claimName, gomock.Any()).
+			ReleaseAddress(gomock.Any(), "default", claimName, netip.MustParseAddr("10.0.0.2"), gomock.Any()).
 			Return(nil).MinTimes(1)
 	}
 
@@ -254,7 +254,6 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 				Annotations: map[string]string{
 					infobloxInstanceAnnotation: instanceName,
 					networkViewAnnotation:      "default",
-					dnsViewAnnotation:          "default",
 				},
 			},
 			Spec: ipamv1.IPAddressSpec{
@@ -599,7 +598,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 					Return("", errors.New("no machine owns this claim")).MinTimes(1),
 			)
 			expectAllocationSucceeds("10.0.0.2")
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
 			Expect(apiClient.Create(ctx, &claim)).To(Succeed())
 			_, err := reconcileAllocatedClaim(claimName)
@@ -730,9 +729,9 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 			Expect(apiClient.Delete(ctx, &claim)).To(Succeed())
 		})
 
-		// Releasing goes by what the IPAddress records - the instance, the views, and the address
-		// with its prefix - so a pool that is gone, or whose subnets have been edited since the
-		// allocation, does not stand in the way of handing the reservation back.
+		// Releasing goes by what the IPAddress records - the instance, the network view and the address - so a pool
+		// that is gone, or whose subnets have been edited since the allocation, does not stand in the way of handing the
+		// reservation back.
 		It("should still release the address and delete the claim", func() {
 			expectReleaseSucceeds()
 
@@ -744,18 +743,32 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 			expectNoAddress()
 		})
 
+		// Older versions also recorded a dns-view annotation. It does not tell whether the host record has DNS
+		// enabled, so the release ignores it and finds the record by its address.
+		It("should ignore a dns-view annotation recorded by an older version", func() {
+			expectReleaseSucceeds()
+			address := getAddress(claimName)
+			address.Annotations["ipam.cluster.x-k8s.io/dns-view"] = "recorded-dns-view"
+			Expect(apiClient.Update(ctx, address)).To(Succeed())
+
+			_, err := reconcileClaim(claimName)
+
+			Expect(err).NotTo(HaveOccurred())
+			expectNoAddress()
+		})
+
 		// Addresses allocated by an earlier version of this provider carry no annotations. Without
 		// them, and without the pool, nothing says which Infoblox instance and view hold the
 		// reservation. Releasing against a guess would be worse than not releasing at all, so the
 		// claim is kept instead - which is recoverable, as the next spec shows.
 		It("should refuse to release an address allocated before the annotations existed", func() {
 			// Pinned at zero: no guessed release may reach Infoblox.
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			stripAllocationAnnotations()
 
 			_, err := reconcileClaim(claimName)
 
-			Expect(err).To(MatchError(ContainSubstring("cannot determine the Infoblox views")))
+			Expect(err).To(MatchError(ContainSubstring("cannot determine the Infoblox instance and network view")))
 
 			keptClaim := &ipamv1.IPAddressClaim{}
 			Expect(apiClient.Get(ctx, client.ObjectKeyFromObject(&claim), keptClaim)).To(Succeed())
@@ -790,7 +803,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 
 		// Without the pool, its DNS zone is unknown, so the claim's name may not be the host record's name.
 		It("should refuse to release when the claim has no cached hostname", func() {
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			Expect(apiClient.Get(ctx, client.ObjectKeyFromObject(&claim), &claim)).To(Succeed())
 			delete(claim.Annotations, hostnameAnnotation)
 			Expect(apiClient.Update(ctx, &claim)).To(Succeed())
@@ -859,7 +872,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		When("the claim is deleted", func() {
 			BeforeEach(func() {
 				expectAllocationSucceeds("10.0.0.2")
-				infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+				infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 				_, err := reconcileAllocatedClaim(claimName)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(apiClient.Delete(ctx, &claim)).To(Succeed())
@@ -957,7 +970,7 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 		It("should prevent deletion of claims", func() {
 			// The pool is paused before the claim is first reconciled, so the claim never receives
 			// an address. Nothing was reserved, so nothing is released: pinned at zero.
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
 			Expect(apiClient.Create(ctx, &claim)).To(Succeed())
@@ -1142,7 +1155,6 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 			existing.Annotations = map[string]string{
 				infobloxInstanceAnnotation: "recorded-instance",
 				networkViewAnnotation:      "recorded-view",
-				dnsViewAnnotation:          "recorded-dns-view",
 			}
 			createClaim()
 
@@ -1262,9 +1274,29 @@ var _ = Describe("IPAddressClaimReconciler", func() {
 			expectNoAddress()
 		})
 
+		// The address identifies the host record and the entry to remove from it, not the subnet.
+		It("should release the address of the IPAddress", func() {
+			expectAllocationSucceeds("10.0.0.7")
+			infobloxMock.EXPECT().
+				ReleaseAddress(gomock.Any(), "default", claimName, netip.MustParseAddr("10.0.0.7"), gomock.Any()).
+				Return(nil).MinTimes(1)
+			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
+			Expect(apiClient.Create(ctx, &claim)).To(Succeed())
+			_, err := reconcileAllocatedClaim(claimName)
+			Expect(err).NotTo(HaveOccurred())
+
+			By("deleting the claim")
+			Expect(apiClient.Delete(ctx, &claim)).To(Succeed())
+
+			_, err = reconcileClaim(claimName)
+
+			Expect(err).NotTo(HaveOccurred())
+			expectNoAddress()
+		})
+
 		It("should keep the claim and its address when Infoblox cannot release it", func() {
 			expectAllocationSucceeds("10.0.0.2")
-			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			infobloxMock.EXPECT().ReleaseAddress(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(errors.New("infoblox unavailable")).MinTimes(1)
 			claim := newClaim(claimName, namespace, "InfobloxIPPool", poolName)
 			Expect(apiClient.Create(ctx, &claim)).To(Succeed())

@@ -22,9 +22,7 @@ import (
 
 	. "github.com/onsi/gomega"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/internal/wapifake"
-	"github.com/telekom/cluster-api-ipam-provider-infoblox/pkg/infoblox/ibclientmock"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/version"
-	"go.uber.org/mock/gomock"
 )
 
 const (
@@ -65,15 +63,11 @@ const (
 // t13WrongVersion is the answer to a request with a WAPI version that Infoblox does not support.
 var t13WrongVersion = wapifake.Response{Status: http.StatusBadRequest, Body: "Version 9.9 not supported"}
 
-// newMockedClient returns a client whose own request path goes to a fresh fake WAPI server, and whose host record
-// requests go through a fresh ibclient mock.
-func newMockedClient(t *testing.T) (*client, *ibclientmock.MockConnector, *wapifake.Server) {
+// newTestClient returns a client for a fresh fake WAPI server.
+func newTestClient(t *testing.T) (*client, *wapifake.Server) {
 	t.Helper()
 	fake := wapifake.New(t)
-	c := newFakeClient(t, fake, nil)
-	connector := ibclientmock.NewMockConnector(gomock.NewController(t))
-	c.connector = connector
-	return c, connector, fake
+	return newFakeClient(t, fake, nil), fake
 }
 
 // newFakeClient creates a client for the fake WAPI server with NewClient. modify, if not nil, changes the configuration first.
@@ -139,7 +133,6 @@ func TestNewClient(t *testing.T) {
 	g.Expect(ibClient.GetHostConfig()).To(Equal(&hostConfig))
 	c, ok := ibClient.(*client)
 	g.Expect(ok).To(BeTrue())
-	g.Expect(c.connector).NotTo(BeNil())
 	g.Expect(c.httpClient).NotTo(BeNil())
 }
 
@@ -173,6 +166,10 @@ func TestNewClientValidatesTLSConfig(t *testing.T) {
 		{
 			name:       "valid client certificate",
 			authConfig: AuthConfig{ClientCert: certPEM, ClientKey: keyPEM},
+		},
+		{
+			name:       "empty client certificate and key",
+			authConfig: AuthConfig{Username: "user", Password: "pass", ClientCert: []byte{}, ClientKey: []byte{}},
 		},
 		{
 			name:       "invalid client key",
@@ -225,26 +222,6 @@ func TestRequestError(t *testing.T) {
 				"WAPI control arguments only clutter the message")
 		})
 	}
-}
-
-func TestWrapAsRequestError(t *testing.T) {
-	g := NewWithT(t)
-	c := &client{hc: HostConfig{Host: testHost}}
-
-	err := c.wrapAsRequestError(errors.New("boom"), "Op", map[string]string{"k": "v"})
-
-	var reqErr RequestError
-	g.Expect(errors.As(err, &reqErr)).To(BeTrue())
-	g.Expect(reqErr.Endpoint).To(Equal("ib.example.com:443"))
-	g.Expect(reqErr.Operation).To(Equal("Op"))
-	g.Expect(reqErr.Params).To(Equal(map[string]string{"k": "v"}))
-}
-
-func TestWrapAsRequestErrorReturnsNilForNil(t *testing.T) {
-	g := NewWithT(t)
-	c := &client{hc: HostConfig{Host: testHost}}
-
-	g.Expect(c.wrapAsRequestError(nil, "Op", nil)).To(Succeed())
 }
 
 func TestExistenceChecks(t *testing.T) {
@@ -300,7 +277,7 @@ func TestExistenceChecks(t *testing.T) {
 		for _, tt := range responses {
 			t.Run(check.name+", "+tt.name, func(t *testing.T) {
 				g := NewWithT(t)
-				c, _, fake := newMockedClient(t)
+				c, fake := newTestClient(t)
 				fake.Handle(func(wapifake.Request) wapifake.Response { return tt.response })
 
 				exists, err := check.check(t.Context(), c)
@@ -336,7 +313,7 @@ func TestExistenceChecks(t *testing.T) {
 
 func TestExistenceChecksRejectEmptyNames(t *testing.T) {
 	g := NewWithT(t)
-	c, _, fake := newMockedClient(t)
+	c, fake := newTestClient(t)
 
 	_, err := c.CheckNetworkViewExists(t.Context(), "")
 	g.Expect(err).To(MatchError("network view name is empty"))
@@ -350,7 +327,7 @@ func TestExistenceChecksRejectEmptyNames(t *testing.T) {
 
 func TestCheckConnection(t *testing.T) {
 	g := NewWithT(t)
-	c, _, fake := newMockedClient(t)
+	c, fake := newTestClient(t)
 	fake.Handle(func(wapifake.Request) wapifake.Response {
 		return wapifake.JSON(http.StatusOK, `{"requested_version": "2.12", "supported_objects": ["record:host"]}`)
 	})
@@ -367,7 +344,7 @@ func TestCheckConnection(t *testing.T) {
 
 func TestCheckConnectionWrapsErrors(t *testing.T) {
 	g := NewWithT(t)
-	c, _, fake := newMockedClient(t)
+	c, fake := newTestClient(t)
 	fake.Handle(func(wapifake.Request) wapifake.Response { return t13WrongVersion })
 
 	err := c.CheckConnection(t.Context())
@@ -427,7 +404,7 @@ func TestAuthConfigFromSecretData(t *testing.T) {
 
 func TestRequestSendsOneRequest(t *testing.T) {
 	g := NewWithT(t)
-	c, _, fake := newMockedClient(t)
+	c, fake := newTestClient(t)
 	fake.Handle(func(wapifake.Request) wapifake.Response {
 		return wapifake.JSON(http.StatusOK, `{"_ref": "record:host/abc:ipam-t1/%20%20"}`)
 	})
@@ -456,7 +433,7 @@ func TestRequestSendsOneRequest(t *testing.T) {
 
 func TestRequestSearchesOnTheGridMaster(t *testing.T) {
 	g := NewWithT(t)
-	c, _, fake := newMockedClient(t)
+	c, fake := newTestClient(t)
 	query := url.Values{"name": {"my-view"}}
 
 	g.Expect(c.request(t.Context(), http.MethodGet, "networkview", query, nil, &[]json.RawMessage{})).To(Succeed())
@@ -538,7 +515,7 @@ func TestRequestClassifiesErrorResponses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := NewWithT(t)
-			c, _, fake := newMockedClient(t)
+			c, fake := newTestClient(t)
 			fake.Handle(func(wapifake.Request) wapifake.Response { return tt.response })
 
 			err := c.request(t.Context(), http.MethodPut, "record:host/abc:host/default", nil, map[string]string{}, nil)
@@ -584,7 +561,7 @@ func TestRequestRejectsUnusableSuccessBodies(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := NewWithT(t)
-			c, _, fake := newMockedClient(t)
+			c, fake := newTestClient(t)
 			fake.Handle(func(wapifake.Request) wapifake.Response { return tt.response })
 
 			err := c.request(t.Context(), http.MethodGet, "networkview", nil, nil, &[]json.RawMessage{})
@@ -596,19 +573,9 @@ func TestRequestRejectsUnusableSuccessBodies(t *testing.T) {
 	}
 }
 
-func TestRequestIgnoresTheBodyWithoutResult(t *testing.T) {
-	g := NewWithT(t)
-	c, _, fake := newMockedClient(t)
-	fake.Handle(func(wapifake.Request) wapifake.Response {
-		return wapifake.Response{Status: http.StatusOK, ContentType: "text/plain", Body: "not JSON"}
-	})
-
-	g.Expect(c.request(t.Context(), http.MethodDelete, "record:host/abc:host/default", nil, nil, nil)).To(Succeed())
-}
-
 func TestRequestLimitsTheResponseBody(t *testing.T) {
 	g := NewWithT(t)
-	c, _, fake := newMockedClient(t)
+	c, fake := newTestClient(t)
 	fake.Handle(func(wapifake.Request) wapifake.Response {
 		return wapifake.JSON(http.StatusOK, `["`+strings.Repeat("a", maxResponseBodyBytes)+`"]`)
 	})
@@ -645,7 +612,7 @@ func TestRequestReportsTransportErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			g := NewWithT(t)
-			c, _, fake := newMockedClient(t)
+			c, fake := newTestClient(t)
 			ctx := tt.prepare(t, fake)
 
 			err := c.request(ctx, http.MethodGet, "networkview", nil, nil, &[]json.RawMessage{})
