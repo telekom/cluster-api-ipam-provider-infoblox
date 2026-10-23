@@ -27,6 +27,7 @@ import (
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/api/v1alpha1"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/internal/hostname"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/internal/index"
+	"github.com/telekom/cluster-api-ipam-provider-infoblox/internal/keylock"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/pkg/infoblox"
 	ipampredicates "github.com/telekom/cluster-api-ipam-provider-infoblox/pkg/predicates"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -62,6 +63,12 @@ type GetInfobloxClientForInstanceFn func(ctx context.Context, c client.Reader, i
 // NewHostnameResolverFn builds the resolver used to derive a hostname for a claim.
 type NewHostnameResolverFn func(c client.Client, claim *ipamv1.IPAddressClaim) (hostname.Resolver, error)
 
+// hostRecordKey identifies a host record without the Infoblox instance: two instances can point to the same grid.
+type hostRecordKey struct {
+	networkView string
+	hostname    string
+}
+
 // InfobloxProviderAdapter plugs InfobloxIPPools into the generic IPAddressClaim reconciler.
 type InfobloxProviderAdapter struct {
 	GetInfobloxClientFunc   infoblox.GetClientFunc
@@ -76,6 +83,8 @@ type InfobloxProviderAdapter struct {
 	GetInfobloxClientForInstanceFunc GetInfobloxClientForInstanceFn
 	// NewHostnameResolverFunc builds the hostname resolver for a claim.
 	NewHostnameResolverFunc NewHostnameResolverFn
+
+	hostRecordLocks keylock.Locks[hostRecordKey]
 }
 
 var _ ipamutil.ProviderAdapter = &InfobloxProviderAdapter{}
@@ -92,6 +101,10 @@ type InfobloxClaimHandler struct {
 	getInfobloxClientFunc        infoblox.GetClientFunc
 	getInfobloxClientForInstance GetInfobloxClientForInstanceFn
 	newHostnameResolver          NewHostnameResolverFn
+	// hostRecordLocks is shared by all handlers: the claims of one host write to the same host record.
+	// Note: this lock does not protect against conflicts with other ib providers running in parallel
+	// targeting the same infoblox instance.
+	hostRecordLocks *keylock.Locks[hostRecordKey]
 }
 
 var _ ipamutil.ClaimHandler = &InfobloxClaimHandler{}
@@ -172,6 +185,7 @@ func (r *InfobloxProviderAdapter) ClaimHandlerFor(cl client.Client, claim *ipamv
 		operatorNamespace:            r.OperatorNamespace,
 		getInfobloxClientForInstance: r.GetInfobloxClientForInstanceFunc,
 		newHostnameResolver:          r.NewHostnameResolverFunc,
+		hostRecordLocks:              &r.hostRecordLocks,
 	}
 }
 
@@ -289,6 +303,10 @@ func (h *InfobloxClaimHandler) allocateNewAddress(ctx context.Context, logger lo
 
 	dnsView := determineDNSView(h.pool.Spec.DNSView, ibc.GetHostConfig().DefaultDNSView, h.pool.Spec.NetworkView)
 	logger = logger.WithValues("networkView", h.pool.Spec.NetworkView, "dnsView", dnsView)
+
+	// Without it, sibling claims both create the host record, or a release deletes it with a sibling's new address.
+	unlock := h.hostRecordLocks.Lock(hostRecordKey{networkView: h.pool.Spec.NetworkView, hostname: hostName})
+	defer unlock()
 
 	var errs []error
 	fullSubnets := 0
@@ -408,29 +426,29 @@ func (h *InfobloxClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result
 	}
 
 	// The claim keeps its finalizer on any error: a reservation that cannot be released must not be dropped silently.
-	releaseFailed := func(err error) (*ctrl.Result, error) {
+	releaseFailed := func(err error) error {
 		conditions.Set(h.claim, metav1.Condition{
 			Type:    clusterv1.ReadyCondition,
 			Status:  metav1.ConditionFalse,
 			Reason:  v1alpha1.ReleaseFailedReason,
 			Message: err.Error(),
 		})
-		return nil, err
+		return err
 	}
 
 	addr, err := netip.ParseAddr(address.Spec.Address)
 	if err != nil {
-		return releaseFailed(fmt.Errorf("IPAddress %q holds an invalid address %q: %w", address.Name, address.Spec.Address, err))
+		return nil, releaseFailed(fmt.Errorf("IPAddress %q holds an invalid address %q: %w", address.Name, address.Spec.Address, err))
 	}
 
 	instanceName, networkView, err := h.releaseCoordinates(address)
 	if err != nil {
-		return releaseFailed(err)
+		return nil, releaseFailed(err)
 	}
 
 	hostName, err := h.getHostname(ctx)
 	if err != nil {
-		return releaseFailed(fmt.Errorf("failed to get hostname: %w", err))
+		return nil, releaseFailed(fmt.Errorf("failed to get hostname: %w", err))
 	}
 
 	logger = logger.WithValues(
@@ -442,12 +460,15 @@ func (h *InfobloxClaimHandler) ReleaseAddress(ctx context.Context) (*ctrl.Result
 
 	ibc, err := h.newIBClient(ctx, instanceName)
 	if err != nil {
-		return releaseFailed(err)
+		return nil, releaseFailed(err)
 	}
+
+	unlock := h.hostRecordLocks.Lock(hostRecordKey{networkView: networkView, hostname: hostName})
+	defer unlock()
 
 	err = ibc.ReleaseAddress(ctx, networkView, hostName, addr, logger)
 	if err != nil {
-		return releaseFailed(fmt.Errorf("failed to release address %s of host %q: %w", addr, hostName, err))
+		return nil, releaseFailed(fmt.Errorf("failed to release address %s of host %q: %w", addr, hostName, err))
 	}
 
 	logger.Info("Successfully released address")
