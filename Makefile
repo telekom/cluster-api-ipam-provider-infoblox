@@ -56,9 +56,15 @@ manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and Cust
 	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
 
 .PHONY: generate
-generate: controller-gen ## Generate DeepCopy implementations and mocks.
+generate: controller-gen ## Generate DeepCopy implementations, mocks and apply configurations.
 	$(CONTROLLER_GEN) object:headerFile="hack/boilerplate.go.txt" paths="./..."
 	go generate ./...
+	$(MAKE) generate-applyconfigurations
+
+.PHONY: generate-applyconfigurations
+generate-applyconfigurations: controller-gen ## Generate the typed apply configurations for the v1alpha1 API.
+	find api/applyconfiguration -name '*.go' ! -name '*_test.go' -delete
+	$(CONTROLLER_GEN) applyconfiguration:headerFile="hack/boilerplate.go.txt" paths="./api/v1alpha1"
 
 .PHONY: fmt
 fmt: ## Run go fmt against code.
