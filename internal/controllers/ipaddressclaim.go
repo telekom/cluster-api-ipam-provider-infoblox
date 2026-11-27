@@ -206,6 +206,19 @@ func (h *InfobloxClaimHandler) FetchPool(ctx context.Context) (_ client.Object, 
 		return h.pool, &ctrl.Result{}, nil
 	}
 
+	// Block new allocations against a pool being deleted, but still allow existing
+	// claims to be cleaned up (ReleaseAddress still needs to run for them).
+	if !h.pool.GetDeletionTimestamp().IsZero() && h.claim.GetDeletionTimestamp().IsZero() {
+		message := fmt.Sprintf("InfobloxIPPool %q is being deleted", h.pool.Name)
+		conditions.Set(h.claim, metav1.Condition{
+			Type:    clusterv1.ReadyCondition,
+			Status:  metav1.ConditionFalse,
+			Reason:  v1alpha1.PoolNotReadyReason,
+			Message: message,
+		})
+		return h.pool, nil, errors.New(message)
+	}
+
 	// Readiness describes whether the pool can hand out new addresses. It says nothing about
 	// whether an address already taken from it can be released. So the gate applies to allocation only.
 	//
@@ -239,6 +252,10 @@ func (h *InfobloxClaimHandler) newIBClient(ctx context.Context, instanceName str
 
 // EnsureAddress allocates an address for a claim that has none yet, and verifies the address of a claim that has one.
 func (h *InfobloxClaimHandler) EnsureAddress(ctx context.Context, address *ipamv1.IPAddress) (*ctrl.Result, error) {
+	if h.pool == nil {
+		return nil, errors.New("pool not found")
+	}
+
 	hostName, err := h.ensureHostname(ctx)
 	if err != nil {
 		return nil, err
