@@ -77,6 +77,7 @@ type InfobloxIPPoolStatus struct {
 // InfobloxIPPool is the Schema for the InfobloxIPPools API.
 //
 // +kubebuilder:object:root=true
+// +kubebuilder:resource
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Instance",type="string",JSONPath=".spec.instance.name",description="InfobloxInstance to allocate IPs from"
 // +kubebuilder:printcolumn:name="Network view",type="string",JSONPath=".spec.networkView",description="Default network view"
