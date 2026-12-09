@@ -1,0 +1,33 @@
+# api/ is a separate Go module. Go resolves its versions from api/vX.Y.Z
+# tags, so mirror every release tag onto the same commit.
+name: API module tag
+on:
+  push:
+    tags:
+      - v*
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    if: github.repository_owner == 'telekom'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create api/${{ github.ref_name }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: api/${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if existing=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq .object.sha 2>/dev/null); then
+            if [ "${existing}" != "${GITHUB_SHA}" ]; then
+              echo "::error::${TAG} already exists at ${existing}, expected ${GITHUB_SHA}"
+              exit 1
+            fi
+            echo "${TAG} already exists"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${GITHUB_SHA}"

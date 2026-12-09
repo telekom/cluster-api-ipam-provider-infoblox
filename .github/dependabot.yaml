@@ -7,7 +7,9 @@ updates:
   commit-message:
       prefix: ":seedling:"
 - package-ecosystem: "gomod"
-  directory: "/"
+  directories:
+    - "/"
+    - "/api"
   schedule:
     interval: "weekly"
   commit-message:

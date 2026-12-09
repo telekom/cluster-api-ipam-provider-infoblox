@@ -111,6 +111,16 @@ The DNS view is determined in the following priority order:
 
 The DNS view is only used, and only checked for existence, if the pool has a `dnsZone`. Without one, host records are created with DNS disabled.
 
+## Go API module
+
+The CRD Go types are a separate module, so consumers don't inherit the provider's dependencies:
+
+```sh
+go get github.com/telekom/cluster-api-ipam-provider-infoblox/api@vX.Y.Z
+```
+
+Each release tag `vX.Y.Z` is mirrored to `api/vX.Y.Z` by CI.
+
 ## Running Tests
 
 | Command | Runs | Requirements |

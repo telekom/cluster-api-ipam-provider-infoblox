@@ -12,7 +12,7 @@ ENVTEST_VERSION ?= $(shell sed -n 's/.*sigs.k8s.io\/controller-runtime\/tools\/s
 GO_LICENSES_VERSION ?= v1.6.0
 # CI pins golangci-lint in its workflow, so read the version from there. `make lint` then runs the
 # same version as the pull request check.
-GOLANGCI_LINT_VERSION ?= $(shell sed -n 's/^ *version: \(v[0-9][^ ]*\)/\1/p' .github/workflows/pullrequests.yaml)
+GOLANGCI_LINT_VERSION ?= $(shell sed -n 's/^ *version: \(v[0-9][^ ]*\)/\1/p' .github/workflows/pullrequests.yaml | head -n1)
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -67,15 +67,18 @@ fmt: ## Run go fmt against code.
 .PHONY: vet
 vet: ## Run go vet against code.
 	go vet ./...
+	go -C api vet ./...
 	go vet -tags integration ./test/integration/...
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint, the same linters CI runs.
 	$(GOLANGCI_LINT) run ./...
+	cd api && $(GOLANGCI_LINT) run ./...
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint and apply the fixes it can make itself.
 	$(GOLANGCI_LINT) run --fix ./...
+	cd api && $(GOLANGCI_LINT) run --fix ./...
 
 # Extra flags passed to `go test`. Override to customize, e.g.:
 #   make test TEST_ARGS="-shuffle=1234567890"   # replay a specific shuffle seed
