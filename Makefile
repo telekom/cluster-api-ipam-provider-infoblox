@@ -63,6 +63,7 @@ generate: controller-gen ## Generate DeepCopy implementations and mocks.
 .PHONY: fmt
 fmt: ## Run go fmt against code.
 	go fmt ./...
+	go -C api fmt ./...
 
 .PHONY: vet
 vet: ## Run go vet against code.
@@ -92,10 +93,12 @@ test-integration: fmt vet ## Run the tests against a live Infoblox instance - th
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run all tests that need no live Infoblox instance.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test ./... $(TEST_ARGS) -coverprofile cover.out
+	go -C api test ./... $(TEST_ARGS)
 
 .PHONY: test-all
 test-all: manifests generate fmt vet envtest ## Run all tests, including the ones against a live Infoblox instance.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test -tags integration ./... $(TEST_ARGS) -coverprofile cover.out
+	go -C api test ./... $(TEST_ARGS)
 
 ##@ Build
 
@@ -117,7 +120,7 @@ docker-push: ## Push docker image with the manager.
 
 ##@ Release
 
-RELEASE_TAG ?= $(shell git describe --tags --abbrev=0 2>/dev/null)
+RELEASE_TAG ?= $(shell git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null)
 
 RELEASE_DIR ?= out/ipam-infoblox/$(RELEASE_TAG)
 
@@ -255,3 +258,11 @@ mv $(1) $(1)-$(3) ;\
 }) ;\
 ln -sf $(1)-$(3) $(1)
 endef
+
+.PHONY: verify-api-require
+verify-api-require: ## Fail while go.mod requires the api module at v0.0.0 (unresolvable outside this repo).
+	@if grep -qE '^[[:space:]]*(require[[:space:]]+)?github\.com/telekom/cluster-api-ipam-provider-infoblox/api v0\.0\.0([[:space:]]|$$)' go.mod; then \
+		echo "go.mod requires github.com/telekom/cluster-api-ipam-provider-infoblox/api v0.0.0, which consumers of the root module cannot resolve." >&2; \
+		echo "Run: go get github.com/telekom/cluster-api-ipam-provider-infoblox/api@main && go mod tidy" >&2; \
+		exit 1; \
+	fi

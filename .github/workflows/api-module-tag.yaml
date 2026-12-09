@@ -13,6 +13,7 @@ jobs:
   tag:
     if: github.repository_owner == 'telekom'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
@@ -22,9 +23,21 @@ jobs:
           TAG: api/${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if existing=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" --jq .object.sha 2>/dev/null); then
-            if [ "${existing}" != "${GITHUB_SHA}" ]; then
-              echo "::error::${TAG} already exists at ${existing}, expected ${GITHUB_SHA}"
+          if ! [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "${GITHUB_REF_NAME} is not a semver release tag; skipping"
+            exit 0
+          fi
+          if ! gh api "repos/${GITHUB_REPOSITORY}/contents/api/go.mod?ref=${GITHUB_SHA}" --silent 2>/dev/null; then
+            echo "no api module at ${GITHUB_SHA}; skipping"
+            exit 0
+          fi
+          if ref=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>/dev/null); then
+            sha=$(jq -r .object.sha <<<"${ref}")
+            if [ "$(jq -r .object.type <<<"${ref}")" = tag ]; then
+              sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${sha}" --jq .object.sha)
+            fi
+            if [ "${sha}" != "${GITHUB_SHA}" ]; then
+              echo "::error::${TAG} already exists at ${sha}, expected ${GITHUB_SHA}"
               exit 1
             fi
             echo "${TAG} already exists"

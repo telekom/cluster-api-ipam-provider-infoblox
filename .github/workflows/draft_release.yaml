@@ -14,6 +14,8 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Verify api module requirement
+        run: make verify-api-require
       - name: Check releaseSeries in metadata.yaml
         run: make check-metadata RELEASE_TAG="${GITHUB_REF_NAME}"
 
@@ -31,7 +33,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Create Release Artifacts
-        run: make release
+        run: make release RELEASE_TAG="${GITHUB_REF_NAME}"
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:

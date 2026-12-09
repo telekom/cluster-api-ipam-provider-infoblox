@@ -119,7 +119,7 @@ The CRD Go types are a separate module, so consumers don't inherit the provider'
 go get github.com/telekom/cluster-api-ipam-provider-infoblox/api@vX.Y.Z
 ```
 
-Each release tag `vX.Y.Z` is mirrored to `api/vX.Y.Z` by CI.
+Each release tag `vX.Y.Z` is mirrored to `api/vX.Y.Z` by CI, starting with the first release that contains the module (until then, use `@main`). When you switch to it, upgrade or drop any requirement on the root module `github.com/telekom/cluster-api-ipam-provider-infoblox` at a version that still contains `api/`, otherwise Go reports an ambiguous import.
 
 ## Running Tests
 
