@@ -261,10 +261,13 @@ endef
 
 .PHONY: verify-api-require
 verify-api-require: ## Fail unless go.mod requires the api module at RELEASE_TAG (see api-release-pin).
-	@test -n "$(RELEASE_TAG)" || { echo "usage: make verify-api-require RELEASE_TAG=vX.Y.Z" >&2; exit 1; }
-	@if ! grep -qE '^[[:space:]]*(require[[:space:]]+)?github\.com/telekom/cluster-api-ipam-provider-infoblox/api $(subst .,\.,$(RELEASE_TAG))([[:space:]]|$$)' go.mod; then \
-		echo "go.mod must require github.com/telekom/cluster-api-ipam-provider-infoblox/api $(RELEASE_TAG): consumers of the root module resolve the api module from that tag." >&2; \
-		echo "Run: make api-release-pin RELEASE_TAG=$(RELEASE_TAG), commit, then tag." >&2; \
+	@# The tag comes from the environment (make exports command-line variables), not
+	@# from recipe text, and must be SemVer before it becomes part of the pattern.
+	@v=$$(printf '%s\n' "$$RELEASE_TAG" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' | sed 's/\./\\./g'); \
+	test -n "$$v" || { echo "usage: make verify-api-require RELEASE_TAG=vX.Y.Z (a SemVer tag)" >&2; exit 1; }; \
+	if ! grep -qE '^[[:space:]]*(require[[:space:]]+)?github\.com/telekom/cluster-api-ipam-provider-infoblox/api '"$$v"'[[:space:]]*(//.*)?$$' go.mod; then \
+		echo "go.mod must require github.com/telekom/cluster-api-ipam-provider-infoblox/api $$RELEASE_TAG: consumers of the root module resolve the api module from that tag." >&2; \
+		echo "Run: make api-release-pin RELEASE_TAG=$$RELEASE_TAG, commit, then tag." >&2; \
 		exit 1; \
 	fi
 
