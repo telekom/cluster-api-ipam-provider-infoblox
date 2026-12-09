@@ -20,7 +20,13 @@ jobs:
         run: make check-metadata RELEASE_TAG="${GITHUB_REF_NAME}"
 
   draft_release:
-    needs: check_metadata
+    needs: [check_metadata, api-module-tag]
+    # The release references api/vX.Y.Z, so it waits for that tag. Forks skip
+    # api-module-tag.
+    if: >-
+      ${{ !cancelled()
+      && needs.check_metadata.result == 'success'
+      && contains(fromJSON('["success","skipped"]'), needs.api-module-tag.result) }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
