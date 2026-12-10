@@ -14,8 +14,6 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Verify api module requirement
-        run: make verify-api-require RELEASE_TAG="${GITHUB_REF_NAME}"
       - name: Check releaseSeries in metadata.yaml
         run: make check-metadata RELEASE_TAG="${GITHUB_REF_NAME}"
 
@@ -74,8 +72,7 @@ jobs:
         ldflags=${{ needs.extract-meta.outputs.ldflags }}
 
   # api/ is a separate Go module: Go resolves its versions from api/vX.Y.Z
-  # tags. Tag only after check_metadata accepted the release (go.mod pins the
-  # api module to this version).
+  # tags. Tag only after check_metadata accepted the release.
   api-module-tag:
     needs: [check_metadata]
     if: github.repository_owner == 'telekom'

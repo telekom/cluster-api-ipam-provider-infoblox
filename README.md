@@ -119,9 +119,9 @@ The CRD Go types are a separate module, so consumers don't inherit the provider'
 go get github.com/telekom/cluster-api-ipam-provider-infoblox/api@vX.Y.Z
 ```
 
-Each release `vX.Y.Z` also gets the tag `api/vX.Y.Z`, starting with the first release that contains the module (until then, use `@main`). Before tagging a release, run `make api-release-pin RELEASE_TAG=vX.Y.Z` and commit the result: the release workflow refuses a tag whose `go.mod` does not require the api module at that version, and creates `api/vX.Y.Z` once the release is accepted. When you switch to it, upgrade or drop any requirement on the root module `github.com/telekom/cluster-api-ipam-provider-infoblox` at a version that still contains `api/`, otherwise Go reports an ambiguous import. While your `go.mod` requires such a root version, `go mod tidy` keeps resolving the api packages from it, with all of its dependencies, so add the api module explicitly with `go get`.
+Each release `vX.Y.Z` also gets the tag `api/vX.Y.Z`, starting with the first release that contains the module (until then, use `@main`). Pushing the tag `vX.Y.Z` is the whole release: the release workflow creates `api/vX.Y.Z` on the same commit once the release metadata check passes. When you switch to it, upgrade or drop any requirement on the root module `github.com/telekom/cluster-api-ipam-provider-infoblox` at a version that still contains `api/`, otherwise Go reports an ambiguous import. While your `go.mod` requires such a root version, `go mod tidy` keeps resolving the api packages from it, with all of its dependencies, so add the api module explicitly with `go get`.
 
-The root module `github.com/telekom/cluster-api-ipam-provider-infoblox` is only consumable at release tags. Between releases its `go.mod` requires the api module at the last released version (or `v0.0.0` before the first one) and builds against `./api` through a `replace`, which Go ignores in dependencies, so a pseudo-version such as `@main` of the root module fails to resolve or compiles against an older api module.
+The root module `github.com/telekom/cluster-api-ipam-provider-infoblox` is not meant to be imported by other modules: its `go.mod` requires the api module as `v0.0.0` and builds against `./api` through a `replace`, which Go ignores in dependencies. Import the api module instead.
 
 ## Running Tests
 

@@ -258,27 +258,3 @@ mv $(1) $(1)-$(3) ;\
 }) ;\
 ln -sf $(1)-$(3) $(1)
 endef
-
-.PHONY: verify-api-require
-verify-api-require: ## Fail unless go.mod requires the api module at RELEASE_TAG (see api-release-pin).
-	@# The tag comes from the environment (make exports command-line variables), not
-	@# from recipe text, and must be SemVer. Only require directives count: awk compares
-	@# exact fields, so exclude/replace/retract entries cannot satisfy the pin.
-	@printf '%s\n' "$$RELEASE_TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || \
-		{ echo "usage: make verify-api-require RELEASE_TAG=vX.Y.Z (a SemVer tag)" >&2; exit 1; }
-	@if ! awk -v m=github.com/telekom/cluster-api-ipam-provider-infoblox/api -v v="$$RELEASE_TAG" ' \
-		{ sub(/\/\/.*/, ""); n = split($$0, f, " ") } \
-		n == 1 && f[1] == ")" { blk = ""; next } \
-		n == 2 && f[2] == "(" { blk = f[1]; next } \
-		blk == "require" && n == 2 && f[1] == m && f[2] == v { ok = 1 } \
-		blk == "" && n == 3 && f[1] == "require" && f[2] == m && f[3] == v { ok = 1 } \
-		END { exit !ok }' go.mod; then \
-		echo "go.mod must require github.com/telekom/cluster-api-ipam-provider-infoblox/api $$RELEASE_TAG: consumers of the root module resolve the api module from that tag." >&2; \
-		echo "Run: make api-release-pin RELEASE_TAG=$$RELEASE_TAG, commit, then tag." >&2; \
-		exit 1; \
-	fi
-
-.PHONY: api-release-pin
-api-release-pin: ## Pin go.mod to the api module at RELEASE_TAG before tagging a release.
-	@test -n "$(RELEASE_TAG)" || { echo "usage: make api-release-pin RELEASE_TAG=vX.Y.Z" >&2; exit 1; }
-	go mod edit -require=github.com/telekom/cluster-api-ipam-provider-infoblox/api@$(RELEASE_TAG)
