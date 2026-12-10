@@ -12,7 +12,7 @@ ENVTEST_VERSION ?= $(shell sed -n 's/.*sigs.k8s.io\/controller-runtime\/tools\/s
 GO_LICENSES_VERSION ?= v1.6.0
 # CI pins golangci-lint in its workflow, so read the version from there. `make lint` then runs the
 # same version as the pull request check.
-GOLANGCI_LINT_VERSION ?= $(shell sed -n 's/^ *version: \(v[0-9][^ ]*\)/\1/p' .github/workflows/pullrequests.yaml)
+GOLANGCI_LINT_VERSION ?= $(shell sed -n 's/^ *version: \(v[0-9][^ ]*\)/\1/p' .github/workflows/pullrequests.yaml | head -n1)
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -63,19 +63,23 @@ generate: controller-gen ## Generate DeepCopy implementations and mocks.
 .PHONY: fmt
 fmt: ## Run go fmt against code.
 	go fmt ./...
+	go -C api fmt ./...
 
 .PHONY: vet
 vet: ## Run go vet against code.
 	go vet ./...
+	go -C api vet ./...
 	go vet -tags integration ./test/integration/...
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint, the same linters CI runs.
 	$(GOLANGCI_LINT) run ./...
+	cd api && $(GOLANGCI_LINT) run ./...
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint and apply the fixes it can make itself.
 	$(GOLANGCI_LINT) run --fix ./...
+	cd api && $(GOLANGCI_LINT) run --fix ./...
 
 # Extra flags passed to `go test`. Override to customize, e.g.:
 #   make test TEST_ARGS="-shuffle=1234567890"   # replay a specific shuffle seed
@@ -89,10 +93,12 @@ test-integration: fmt vet ## Run the tests against a live Infoblox instance - th
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run all tests that need no live Infoblox instance.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test ./... $(TEST_ARGS) -coverprofile cover.out
+	go -C api test ./... $(TEST_ARGS)
 
 .PHONY: test-all
 test-all: manifests generate fmt vet envtest ## Run all tests, including the ones against a live Infoblox instance.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) -p path)" go test -tags integration ./... $(TEST_ARGS) -coverprofile cover.out
+	go -C api test ./... $(TEST_ARGS)
 
 ##@ Build
 
@@ -114,7 +120,7 @@ docker-push: ## Push docker image with the manager.
 
 ##@ Release
 
-RELEASE_TAG ?= $(shell git describe --tags --abbrev=0 2>/dev/null)
+RELEASE_TAG ?= $(shell git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null)
 
 RELEASE_DIR ?= out/ipam-infoblox/$(RELEASE_TAG)
 

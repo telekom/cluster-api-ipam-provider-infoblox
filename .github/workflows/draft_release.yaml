@@ -18,7 +18,13 @@ jobs:
         run: make check-metadata RELEASE_TAG="${GITHUB_REF_NAME}"
 
   draft_release:
-    needs: check_metadata
+    needs: [check_metadata, api-module-tag]
+    # The release references api/vX.Y.Z, so it waits for that tag. Forks skip
+    # api-module-tag.
+    if: >-
+      ${{ !cancelled()
+      && needs.check_metadata.result == 'success'
+      && contains(fromJSON('["success","skipped"]'), needs.api-module-tag.result) }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -31,7 +37,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Create Release Artifacts
-        run: make release
+        run: make release RELEASE_TAG="${GITHUB_REF_NAME}"
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -64,3 +70,41 @@ jobs:
       labels: ${{ needs.extract-meta.outputs.labels }}
       build_args: |
         ldflags=${{ needs.extract-meta.outputs.ldflags }}
+
+  # api/ is a separate Go module: Go resolves its versions from api/vX.Y.Z
+  # tags. Tag only after check_metadata accepted the release.
+  api-module-tag:
+    needs: [check_metadata]
+    if: github.repository_owner == 'telekom'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create api/${{ github.ref_name }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: api/${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # SemVer 2.0.0 without build metadata: no leading zeros in numeric
+          # identifiers, no empty pre-release identifiers. Go rejects anything else.
+          id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          semver="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-${id}(\.${id})*)?$"
+          if ! [[ "${GITHUB_REF_NAME}" =~ ${semver} ]]; then
+            echo "::error::${GITHUB_REF_NAME} is not a semver release tag; Go cannot use api/${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          if ref=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>/dev/null); then
+            sha=$(jq -r .object.sha <<<"${ref}")
+            if [ "$(jq -r .object.type <<<"${ref}")" = tag ]; then
+              sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${sha}" --jq .object.sha)
+            fi
+            if [ "${sha}" != "${GITHUB_SHA}" ]; then
+              echo "::error::${TAG} already exists at ${sha}, expected ${GITHUB_SHA}"
+              exit 1
+            fi
+            echo "${TAG} already exists"
+            exit 0
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${GITHUB_SHA}"

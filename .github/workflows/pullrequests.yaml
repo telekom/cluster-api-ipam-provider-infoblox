@@ -21,6 +21,12 @@ jobs:
         with:
           version: v2.2.1
           install-mode: goinstall
+      - name: golangci-lint (api module)
+        uses: golangci/golangci-lint-action@v9.3.0
+        with:
+          version: v2.2.1
+          install-mode: goinstall
+          working-directory: api
 
   test:
     name: test
