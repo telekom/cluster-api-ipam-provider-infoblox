@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"mime"
 	"net"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
-
-	ibclient "github.com/infobloxopen/infoblox-go-client/v2"
 )
 
 // RequestError adds the Infoblox endpoint and operation to an API request error.
@@ -46,17 +44,20 @@ func newRequestError(err error, endpoint, operation string, params map[string]st
 		Endpoint:  endpoint,
 		Operation: operation,
 		Params:    params,
-		Err:       parseResponseError(err),
+		Err:       err,
 	}
 }
 
 // HTTPError is an HTTP error response of the Infoblox API.
 type HTTPError struct {
-	// Err is the raw ibclient error, its message contains the complete response body.
+	// Err is the error of reading or decoding the response body, if any.
 	Err error
 
 	// StatusCode is the HTTP status code of the response, e.g. 502.
 	StatusCode int
+
+	// ContentType is the Content-Type header of the response.
+	ContentType string
 
 	// Body is the trimmed response body.
 	Body string
@@ -67,8 +68,13 @@ const maxHTTPErrorBodyLength = 200
 
 func (e HTTPError) Error() string {
 	msg := fmt.Sprintf("HTTP error %d (%s)", e.StatusCode, http.StatusText(e.StatusCode))
-	// ibclient drops the Content-Type header, so the body is sniffed. HTML, e.g. the error page of a proxy, is not shown.
-	if e.Body == "" || !strings.HasPrefix(http.DetectContentType([]byte(e.Body)), "text/plain") {
+	if e.StatusCode >= 200 && e.StatusCode < 300 {
+		msg = fmt.Sprintf("invalid response body (HTTP %d %s)", e.StatusCode, http.StatusText(e.StatusCode))
+	}
+	if errors.Is(e.Err, errResponseBodyTooLarge) {
+		return msg + ": " + errResponseBodyTooLarge.Error()
+	}
+	if !isReadableBody(e.Body, e.ContentType) {
 		return msg
 	}
 	body := strings.Join(strings.Fields(e.Body), " ")
@@ -76,6 +82,19 @@ func (e HTTPError) Error() string {
 		body = strings.ToValidUTF8(body[:maxHTTPErrorBodyLength], "") + " [...]"
 	}
 	return msg + ": " + body
+}
+
+// isReadableBody reports whether a response body is plain text or JSON. HTML, e.g. the error page of a proxy, is not
+// shown. Without a Content-Type, the body is sniffed.
+func isReadableBody(body, contentType string) bool {
+	if body == "" {
+		return false
+	}
+	if contentType == "" {
+		contentType = http.DetectContentType([]byte(body))
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	return err == nil && (mediaType == "text/plain" || mediaType == "application/json")
 }
 
 func (e HTTPError) Unwrap() error {
@@ -143,45 +162,29 @@ func IsNoAddressAvailableError(err error) bool {
 		strings.Contains(wapiErr.Message, "available IP address")
 }
 
-// IsNotFoundError reports whether err indicates that the requested Infoblox object does not exist.
+// wapiNotFoundCode is the WAPI error code of a reference to an object that does not exist.
+const wapiNotFoundCode = "Client.Ibap.Data.NotFound"
+
+// IsNotFoundError reports whether err is a WAPI "not found" response.
+// Infoblox also answers a search in a network view that does not exist with a WAPI "not found", thus for a search,
+// only an empty result means that the object does not exist.
 func IsNotFoundError(err error) bool {
-	// ibclient.NotFoundError has a pointer receiver on its Error() method, so the target must be **NotFoundError.
-	ibNotFoundErr := &ibclient.NotFoundError{}
-	if !errors.As(err, &ibNotFoundErr) {
-		return false
-	}
-	// ibclient turns each HTTP 404 into a NotFoundError. Without a WAPI error body, the 404 did not come from Infoblox.
-	parsed := parseResponseError(ibNotFoundErr)
-	return IsWapiError(parsed) || !IsHTTPError(parsed)
+	var wapiErr WapiError
+	return errors.As(err, &wapiErr) &&
+		wapiErr.StatusCode == http.StatusNotFound &&
+		wapiErr.Code == wapiNotFoundCode
 }
 
-// parseResponseError parses the error text that ibclient builds for an HTTP error response into a
-// WapiError, or into an HTTPError if the response has no WAPI error body. Other errors are returned unchanged.
-func parseResponseError(in error) error {
-	if in == nil {
-		return nil
-	}
-	raw := in.Error()
-	status, content, ok := strings.Cut(raw, "Contents:")
-	if !ok {
-		return in
-	}
-	// ibclient's format is "WAPI request error: <code>('<status>')\nContents:\n<body>\n".
-	codeText, _, _ := strings.Cut(strings.TrimSpace(strings.TrimPrefix(status, "WAPI request error:")), "(")
-	statusCode, err := strconv.Atoi(codeText)
-	if err != nil {
-		return in
-	}
-
+// newResponseError returns a WapiError if the body of an error response is a WAPI error body, and an HTTPError otherwise.
+func newResponseError(statusCode int, contentType string, body []byte) error {
 	type wapiErrorContent struct {
 		Error string `json:"Error"`
 		Code  string `json:"code"`
 		Text  string `json:"text"`
 	}
-	httpErr := HTTPError{StatusCode: statusCode, Err: in, Body: strings.TrimSpace(content)}
+	httpErr := HTTPError{StatusCode: statusCode, ContentType: contentType, Body: strings.TrimSpace(string(body))}
 	var wapiErr wapiErrorContent
-	err = json.Unmarshal([]byte(content), &wapiErr)
-	if err != nil || (wapiErr == (wapiErrorContent{})) {
+	if err := json.Unmarshal(body, &wapiErr); err != nil || (wapiErr == (wapiErrorContent{})) {
 		return httpErr
 	}
 	message := wapiErr.Text

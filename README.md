@@ -85,6 +85,8 @@ Now, whenever `IPAddressClaim` that references `example-pool` will be created, a
 
 If multiple subnets are specified, the host record will be created in the first subnet with available IP addresses.
 
+Every pool needs a network view: either its own `spec.networkView`, or the `spec.defaultNetworkView` of its `InfobloxInstance`. Without one, the pool does not become ready (`ConfigurationInvalid`).
+
 > [!NOTE]
 > You can find all the example files described above in [config/samples](./config/samples).
 
@@ -106,10 +108,22 @@ The DNS view is determined in the following priority order:
 1. **Pool.spec.dnsView** - if explicitly set on the pool
 2. **Instance.spec.defaultDNSView** - if not set on pool but set on the instance  
 3. **Derived from networkView** - if neither is set, follows the pattern:
-   - If `networkView` is `"default"` or empty → DNS view is `"default"`
+   - If `networkView` is `"default"` → DNS view is `"default"`
    - Otherwise → DNS view is `"default.<networkView>"` (e.g., `networkView: "production"` → DNS view `"default.production"`)
 
 The DNS view is only used, and only checked for existence, if the pool has a `dnsZone`. Without one, host records are created with DNS disabled.
+
+### Concurrent reconciliation
+
+The flag `--max-concurrent-reconciles` sets how many objects each controller (claims, pools and instances) reconciles at the same time. The default is `1`.
+
+Higher values are safe. The claims of one machine can share a host record, so the provider changes each host record for one claim at a time.
+
+This only covers a single running provider. It does not know about other writers to the same host record, such as a provider in another management cluster, other tools or manual changes. If one of them adds an address to a host record at the moment the provider deletes the record with its last address, the new address is lost.
+
+### Known limitations
+
+Claims with the same hostname whose pools use the same subnet and network view get the same IP address, and releasing one of them removes the reservation for all of them. The hostname is `<machine name>.<dnsZone>` for a pool with a `dnsZone`, and the name of the claim otherwise. This can happen if machines, or claims without a `dnsZone`, have the same name in different namespaces.
 
 ## Running Tests
 
@@ -139,7 +153,7 @@ The instance is configured with environment variables, see [.testenv.example](./
 - **`Eventually`/`Consistently` are for asynchronous behaviour only**, such as waiting for an informer cache or a running manager. They must not hide ordering problems or be used as a retry loop.
 - **Shared state between specs is an explicit design decision.** A scenario whose steps build on each other uses an `Ordered` container and a comment explaining why. A normal test never depends on another test implicitly.
 - **Mocks are generated** with the `mockgen` version pinned in `go.mod`, from the `//go:generate` directives, by `make generate`. Do not edit them by hand, CI fails if they are out of date.
-  `pkg/infoblox/ibmock` mocks the `infoblox.Client` for its consumers, `pkg/infoblox/ibclientmock` mocks the Infoblox API the client itself uses.
+  `pkg/infoblox/ibmock` mocks the `infoblox.Client` for its consumers. Tests that need the Infoblox API itself use the fake WAPI server in `internal/wapifake`.
 
 ## Licensing
 

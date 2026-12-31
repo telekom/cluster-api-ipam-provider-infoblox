@@ -19,8 +19,6 @@ package main
 
 import (
 	"flag"
-	"io"
-	"log"
 	"os"
 
 	"github.com/spf13/pflag"
@@ -29,10 +27,10 @@ import (
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/internal/index"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/internal/webhooks"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/pkg/infoblox"
+	"github.com/telekom/cluster-api-ipam-provider-infoblox/version"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"k8s.io/client-go/pkg/version"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/klog/v2"
 	"sigs.k8s.io/cluster-api-ipam-provider-in-cluster/pkg/ipamutil"
@@ -41,6 +39,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/flags"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -81,7 +80,7 @@ func main() {
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
 	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", 1,
-		"Maximum number of IPAddressClaims reconciled concurrently.")
+		"Maximum number of objects each controller reconciles concurrently.")
 	flag.StringVar(&watchNamespace, "namespace", "",
 		"Namespace that the controller watches to reconcile cluster-api objects. If unspecified, the controller watches for cluster-api objects across all namespaces.")
 	flag.StringVar(&watchFilter, "watch-filter", "", "")
@@ -113,9 +112,6 @@ func main() {
 	}
 	webhookOpts.TLSOpts = tlsOpts
 
-	// suppress logs from Infoblox client library
-	log.SetOutput(io.Discard)
-
 	// klog.Background will automatically use the right logger.
 	ctrl.SetLogger(klog.Background())
 
@@ -128,6 +124,9 @@ func main() {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "7bb7acb4.ipam.cluster.x-k8s.io",
+		Controller: config.Controller{
+			MaxConcurrentReconciles: maxConcurrentReconciles,
+		},
 	}
 
 	if watchNamespace != "" {
@@ -138,7 +137,9 @@ func main() {
 		}
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), opts)
+	restConfig := ctrl.GetConfigOrDie()
+	restConfig.UserAgent = version.OperatorName
+	mgr, err := ctrl.NewManager(restConfig, opts)
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
@@ -160,7 +161,6 @@ func main() {
 			K8sClient:                        mgr.GetClient(),
 			K8sReader:                        mgr.GetAPIReader(),
 			OperatorNamespace:                podNamespace,
-			MaxConcurrentReconciles:          maxConcurrentReconciles,
 			GetInfobloxClientFunc:            infobloxClientCache.Get,
 			GetInfobloxClientForInstanceFunc: controllers.GetInfobloxClientForInstance,
 			NewHostnameResolverFunc:          controllers.NewHostnameResolver,

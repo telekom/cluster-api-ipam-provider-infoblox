@@ -1,53 +1,90 @@
 package infoblox
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	ibclient "github.com/infobloxopen/infoblox-go-client/v2"
 	. "github.com/onsi/gomega"
-	"github.com/telekom/cluster-api-ipam-provider-infoblox/pkg/infoblox/ibclientmock"
-	"go.uber.org/mock/gomock"
+	"github.com/telekom/cluster-api-ipam-provider-infoblox/internal/wapifake"
+	"github.com/telekom/cluster-api-ipam-provider-infoblox/version"
 )
 
-const testHost = "ib.example.com"
+const (
+	testHost        = "ib.example.com"
+	testWapiVersion = "2.12"
+)
 
-// newMockedClient returns a client whose Infoblox API access goes through fresh mocks.
-func newMockedClient(t *testing.T) (*client, *ibclientmock.MockConnector, *ibclientmock.MockObjectManager) {
+// Responses of WAPI 2.11.2, recorded with ibtests2.sh on 2026-10-01 and 2026-10-02.
+const (
+	t2CannotFindAddress = `{ "Error": "AdmConProtoError: Cannot find 10.23.141.250 in ipv4addrs",
+  "code": "Client.Ibap.Proto",
+  "text": "Cannot find 10.23.141.250 in ipv4addrs"
+}`
+	t3LastAddress = `{ "Error": "AdmConDataError: None (IBDataConflictError: IB.Data.Conflict:A host record requires at least one IP address.)",
+  "code": "Client.Ibap.Data.Conflict",
+  "text": "A host record requires at least one IP address."
+}`
+	t9NetworkFull = `{ "Error": "AdmConDataError: None (IBDataConflictError: IB.Data.Conflict:Cannot find 1 available IP address(es) in this network.)",
+  "code": "Client.Ibap.Data.Conflict",
+  "text": "Cannot find 1 available IP address(es) in this network."
+}`
+	t11Unauthorized = `<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">
+<html><head>
+<title>401 Unauthorized</title>
+</head><body>
+<h1>Unauthorized</h1>
+</body></html>`
+	t12ReferenceNotFound = `{ "Error": "AdmConDataNotFoundError: Reference record:host/ZG5zLmhvc3Q:ipam-t1/   not found",
+  "code": "Client.Ibap.Data.NotFound",
+  "text": "Reference record:host/ZG5zLmhvc3Q:ipam-t1/   not found"
+}`
+	t14NetworkViewNotFound = `{ "Error": "AdmConDataNotFoundError: Network View  not found",
+  "code": "Client.Ibap.Data.NotFound",
+  "text": "Network View  not found"
+}`
+)
+
+// t13WrongVersion is the answer to a request with a WAPI version that Infoblox does not support.
+var t13WrongVersion = wapifake.Response{Status: http.StatusBadRequest, Body: "Version 9.9 not supported"}
+
+// newTestClient returns a client for a fresh fake WAPI server.
+func newTestClient(t *testing.T) (*client, *wapifake.Server) {
 	t.Helper()
-	mockCtrl := gomock.NewController(t)
-	connector := ibclientmock.NewMockConnector(mockCtrl)
-	objMgr := ibclientmock.NewMockObjectManager(mockCtrl)
-	return &client{
-		connector: connector,
-		objMgr:    objMgr,
-		hc:        HostConfig{Host: testHost, Port: "8443"},
-	}, connector, objMgr
+	fake := wapifake.New(t)
+	return newFakeClient(t, fake, nil), fake
 }
 
-func TestNewClientWiresInfobloxAccess(t *testing.T) {
-	g := NewWithT(t)
-	hostConfig := HostConfig{Host: testHost, Port: "8443", Version: "2.12", DefaultNetworkView: "my-view"}
-
-	ibClient, err := NewClient(Config{HostConfig: hostConfig, AuthConfig: AuthConfig{Username: "user", Password: "pass"}})
-
-	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(ibClient.GetHostConfig()).To(Equal(&hostConfig))
-	c, ok := ibClient.(*client)
-	g.Expect(ok).To(BeTrue())
-	g.Expect(c.connector).NotTo(BeNil())
-	g.Expect(c.objMgr).NotTo(BeNil())
+// newFakeClient creates a client for the fake WAPI server with NewClient. modify, if not nil, changes the configuration first.
+func newFakeClient(t *testing.T, fake *wapifake.Server, modify func(*Config)) *client {
+	t.Helper()
+	config := Config{
+		HostConfig: HostConfig{Host: fake.Host(), Port: fake.Port(), Version: testWapiVersion, CustomCAPath: fake.CAFile(t)},
+		AuthConfig: AuthConfig{Username: "user", Password: "pass"},
+	}
+	if modify != nil {
+		modify(&config)
+	}
+	ibClient, err := NewClient(config)
+	if err != nil {
+		t.Fatalf("failed to create the client: %v", err)
+	}
+	return ibClient.(*client)
 }
 
 // selfSignedPEM returns a PEM encoded self-signed certificate and its private key.
@@ -86,6 +123,19 @@ func writeTempFile(t *testing.T, content []byte) string {
 	return path
 }
 
+func TestNewClient(t *testing.T) {
+	g := NewWithT(t)
+	hostConfig := HostConfig{Host: testHost, Port: "8443", Version: testWapiVersion, DefaultNetworkView: "my-view"}
+
+	ibClient, err := NewClient(Config{HostConfig: hostConfig, AuthConfig: AuthConfig{Username: "user", Password: "pass"}})
+
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(ibClient.GetHostConfig()).To(Equal(&hostConfig))
+	c, ok := ibClient.(*client)
+	g.Expect(ok).To(BeTrue())
+	g.Expect(c.httpClient).NotTo(BeNil())
+}
+
 func TestNewClientValidatesTLSConfig(t *testing.T) {
 	certPEM, keyPEM := selfSignedPEM(t)
 	missingPath := filepath.Join(t.TempDir(), "missing.crt")
@@ -118,6 +168,10 @@ func TestNewClientValidatesTLSConfig(t *testing.T) {
 			authConfig: AuthConfig{ClientCert: certPEM, ClientKey: keyPEM},
 		},
 		{
+			name:       "empty client certificate and key",
+			authConfig: AuthConfig{Username: "user", Password: "pass", ClientCert: []byte{}, ClientKey: []byte{}},
+		},
+		{
 			name:       "invalid client key",
 			authConfig: AuthConfig{ClientCert: certPEM, ClientKey: []byte("not a key")},
 			wantErr:    "invalid client certificate or key: tls: failed to find any PEM data in key input",
@@ -141,7 +195,7 @@ func TestNewClientValidatesTLSConfig(t *testing.T) {
 	}
 }
 
-func TestWrapAsRequestError(t *testing.T) {
+func TestRequestError(t *testing.T) {
 	tests := []struct {
 		name         string
 		host         string
@@ -156,157 +210,150 @@ func TestWrapAsRequestError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			g := NewWithT(t)
 			c := &client{hc: HostConfig{Host: tt.host, Port: tt.port}}
+			args := url.Values{"name": {"host.example.com"}, "network_view": {"my-view"}, "_return_fields": {"name"}}
 
-			err := c.wrapAsRequestError(errors.New("boom"), "Op", map[string]string{"k": "v"})
+			err := c.requestError(errors.New("boom"), http.MethodGet, "record:host", args)
 
 			var reqErr RequestError
 			g.Expect(errors.As(err, &reqErr)).To(BeTrue())
 			g.Expect(reqErr.Endpoint).To(Equal(tt.wantEndpoint))
-			g.Expect(reqErr.Operation).To(Equal("Op"))
-			g.Expect(reqErr.Params).To(Equal(map[string]string{"k": "v"}))
+			g.Expect(reqErr.Operation).To(Equal("GET record:host"))
+			g.Expect(reqErr.Params).To(Equal(map[string]string{"name": "host.example.com", "network_view": "my-view"}),
+				"WAPI control arguments only clutter the message")
 		})
 	}
 }
 
-func TestWrapAsRequestErrorReturnsNilForNil(t *testing.T) {
+func TestExistenceChecks(t *testing.T) {
+	checks := []struct {
+		name      string
+		check     func(ctx context.Context, c *client) (bool, error)
+		wantPath  string
+		wantQuery url.Values
+	}{
+		{
+			name:      "network view",
+			check:     func(ctx context.Context, c *client) (bool, error) { return c.CheckNetworkViewExists(ctx, "my-view") },
+			wantPath:  "networkview",
+			wantQuery: url.Values{"name": {"my-view"}},
+		},
+		{
+			name:      "DNS view",
+			check:     func(ctx context.Context, c *client) (bool, error) { return c.CheckDNSViewExists(ctx, "my-dns-view") },
+			wantPath:  "view",
+			wantQuery: url.Values{"name": {"my-dns-view"}},
+		},
+		{
+			name: "IPv4 network",
+			check: func(ctx context.Context, c *client) (bool, error) {
+				return c.CheckNetworkExists(ctx, "my-view", netip.MustParsePrefix("10.0.0.0/24"))
+			},
+			wantPath:  "network",
+			wantQuery: url.Values{"network": {"10.0.0.0/24"}, "network_view": {"my-view"}},
+		},
+		{
+			name: "IPv6 network",
+			check: func(ctx context.Context, c *client) (bool, error) {
+				return c.CheckNetworkExists(ctx, "my-view", netip.MustParsePrefix("fd00::/64"))
+			},
+			wantPath:  "ipv6network",
+			wantQuery: url.Values{"network": {"fd00::/64"}, "network_view": {"my-view"}},
+		},
+	}
+	responses := []struct {
+		name       string
+		response   wapifake.Response
+		wantExists bool
+		wantErr    string
+	}{
+		{name: "found", response: wapifake.JSON(http.StatusOK, `[{"_ref": "object/abc:my-view"}]`), wantExists: true},
+		{name: "empty result", response: wapifake.JSON(http.StatusOK, `[]`)},
+		// A missing network view is no answer for the object in it.
+		{name: "WAPI 404 of a missing network view (T14)", response: wapifake.JSON(http.StatusNotFound, t14NetworkViewNotFound), wantErr: "Network View  not found"},
+		{name: "WAPI 400", response: wapifake.JSON(http.StatusBadRequest, t2CannotFindAddress), wantErr: "Cannot find 10.23.141.250 in ipv4addrs"},
+		{name: "HTTP 502 of a proxy", response: wapifake.Response{Status: http.StatusBadGateway, ContentType: "text/html", Body: "<html>bad gateway</html>"}, wantErr: "HTTP error 502 (Bad Gateway)"},
+	}
+	for _, check := range checks {
+		for _, tt := range responses {
+			t.Run(check.name+", "+tt.name, func(t *testing.T) {
+				g := NewWithT(t)
+				c, fake := newTestClient(t)
+				fake.Handle(func(wapifake.Request) wapifake.Response { return tt.response })
+
+				exists, err := check.check(t.Context(), c)
+
+				g.Expect(exists).To(Equal(tt.wantExists))
+				requests := fake.Requests()
+				g.Expect(requests).To(HaveLen(1))
+				g.Expect(requests[0].Method).To(Equal(http.MethodGet))
+				g.Expect(requests[0].Path).To(Equal(check.wantPath))
+				wantQuery := url.Values{"_proxy_search": {"GM"}}
+				for key, values := range check.wantQuery {
+					wantQuery[key] = values
+				}
+				g.Expect(requests[0].Query).To(Equal(wantQuery))
+				if tt.wantErr == "" {
+					g.Expect(err).NotTo(HaveOccurred())
+					return
+				}
+				g.Expect(err).To(MatchError(ContainSubstring(tt.wantErr)))
+				var reqErr RequestError
+				g.Expect(errors.As(err, &reqErr)).To(BeTrue())
+				g.Expect(reqErr.Endpoint).To(Equal(c.endpoint()))
+				g.Expect(reqErr.Operation).To(Equal("GET " + check.wantPath))
+				wantParams := map[string]string{}
+				for key := range check.wantQuery {
+					wantParams[key] = check.wantQuery.Get(key)
+				}
+				g.Expect(reqErr.Params).To(Equal(wantParams))
+			})
+		}
+	}
+}
+
+func TestExistenceChecksRejectEmptyNames(t *testing.T) {
 	g := NewWithT(t)
-	c := &client{hc: HostConfig{Host: testHost}}
+	c, fake := newTestClient(t)
 
-	g.Expect(c.wrapAsRequestError(nil, "Op", nil)).To(Succeed())
-}
+	_, err := c.CheckNetworkViewExists(t.Context(), "")
+	g.Expect(err).To(MatchError("network view name is empty"))
+	_, err = c.CheckDNSViewExists(t.Context(), "")
+	g.Expect(err).To(MatchError("DNS view name is empty"))
+	_, err = c.CheckNetworkExists(t.Context(), "", netip.MustParsePrefix("10.0.0.0/24"))
+	g.Expect(err).To(MatchError("network view name is empty"))
 
-func TestCheckNetworkViewExists(t *testing.T) {
-	tests := []struct {
-		name       string
-		lookupErr  error
-		wantExists bool
-		wantErr    bool
-	}{
-		{name: "exists", wantExists: true},
-		{name: "typed not found error", lookupErr: ibclient.NewNotFoundError("not found")},
-		// GetNetworkView returns this untyped error for an empty result without an error.
-		{name: "untyped not found error for the view", lookupErr: errors.New("network view 'my-view' not found")},
-		{name: "untyped not found error for another view", lookupErr: errors.New("network view 'other' not found"), wantErr: true},
-		{name: "other error", lookupErr: errors.New("boom"), wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			g := NewWithT(t)
-			c, _, objMgr := newMockedClient(t)
-			objMgr.EXPECT().GetNetworkView("my-view").Return(&ibclient.NetworkView{}, tt.lookupErr)
-
-			exists, err := c.CheckNetworkViewExists("my-view")
-
-			g.Expect(exists).To(Equal(tt.wantExists))
-			if !tt.wantErr {
-				g.Expect(err).NotTo(HaveOccurred())
-				return
-			}
-			var reqErr RequestError
-			g.Expect(errors.As(err, &reqErr)).To(BeTrue())
-			g.Expect(reqErr.Operation).To(Equal("GetNetworkView"))
-			g.Expect(reqErr.Params).To(Equal(map[string]string{"view": "my-view"}))
-			g.Expect(errors.Is(err, tt.lookupErr)).To(BeTrue())
-		})
-	}
-}
-
-func TestCheckDNSViewExists(t *testing.T) {
-	tests := []struct {
-		name       string
-		lookupErr  error
-		wantExists bool
-		wantErr    bool
-	}{
-		{name: "exists", wantExists: true},
-		{name: "typed not found error", lookupErr: ibclient.NewNotFoundError("DNS view with name 'my-view' not found")},
-		{name: "other error", lookupErr: errors.New("boom"), wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			g := NewWithT(t)
-			c, _, objMgr := newMockedClient(t)
-			objMgr.EXPECT().GetDNSView("my-view").Return(&ibclient.View{}, tt.lookupErr)
-
-			exists, err := c.CheckDNSViewExists("my-view")
-
-			g.Expect(exists).To(Equal(tt.wantExists))
-			if !tt.wantErr {
-				g.Expect(err).NotTo(HaveOccurred())
-				return
-			}
-			var reqErr RequestError
-			g.Expect(errors.As(err, &reqErr)).To(BeTrue())
-			g.Expect(reqErr.Operation).To(Equal("GetDNSView"))
-			g.Expect(reqErr.Params).To(Equal(map[string]string{"view": "my-view"}))
-		})
-	}
-}
-
-func TestCheckNetworkExists(t *testing.T) {
-	tests := []struct {
-		name       string
-		subnet     netip.Prefix
-		lookupErr  error
-		wantExists bool
-		wantErr    bool
-	}{
-		{name: "IPv4 network exists", subnet: netip.MustParsePrefix("10.0.0.0/24"), wantExists: true},
-		{name: "IPv6 network exists", subnet: netip.MustParsePrefix("fd00::/64"), wantExists: true},
-		{name: "typed not found error", subnet: netip.MustParsePrefix("10.0.0.0/24"), lookupErr: ibclient.NewNotFoundError("not found")},
-		{name: "other error", subnet: netip.MustParsePrefix("10.0.0.0/24"), lookupErr: errors.New("boom"), wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			g := NewWithT(t)
-			c, _, objMgr := newMockedClient(t)
-			objMgr.EXPECT().GetNetwork("my-view", tt.subnet.String(), tt.subnet.Addr().Is6(), gomock.Any()).
-				Return(&ibclient.Network{}, tt.lookupErr)
-
-			exists, err := c.CheckNetworkExists("my-view", tt.subnet)
-
-			g.Expect(exists).To(Equal(tt.wantExists))
-			if !tt.wantErr {
-				g.Expect(err).NotTo(HaveOccurred())
-				return
-			}
-			var reqErr RequestError
-			g.Expect(errors.As(err, &reqErr)).To(BeTrue())
-			g.Expect(reqErr.Operation).To(Equal("GetNetwork"))
-			g.Expect(reqErr.Params).To(Equal(map[string]string{"view": "my-view", "subnet": tt.subnet.String()}))
-		})
-	}
+	g.Expect(fake.Requests()).To(BeEmpty())
 }
 
 func TestCheckConnection(t *testing.T) {
 	g := NewWithT(t)
-	c, connector, _ := newMockedClient(t)
-	var gotURL string
-	connector.EXPECT().GetObject(gomock.Any(), "", gomock.Any(), gomock.Any()).
-		DoAndReturn(func(obj ibclient.IBObject, ref string, query *ibclient.QueryParams, _ any) error {
-			rb := &ibclient.WapiRequestBuilder{}
-			rb.Init(ibclient.HostConfig{Host: testHost, Port: "8443", Version: "2.12"}, ibclient.AuthConfig{})
-			gotURL = rb.BuildUrl(ibclient.GET, obj.ObjectType(), ref, obj.ReturnFields(), query)
-			return nil
-		})
+	c, fake := newTestClient(t)
+	fake.Handle(func(wapifake.Request) wapifake.Response {
+		return wapifake.JSON(http.StatusOK, `{"requested_version": "2.12", "supported_objects": ["record:host"]}`)
+	})
 
-	g.Expect(c.CheckConnection()).To(Succeed())
-	g.Expect(gotURL).To(Equal("https://ib.example.com:8443/wapi/v2.12/?_schema=1"))
+	g.Expect(c.CheckConnection(t.Context())).To(Succeed())
+
+	requests := fake.Requests()
+	g.Expect(requests).To(HaveLen(1))
+	g.Expect(requests[0].Method).To(Equal(http.MethodGet))
+	g.Expect(requests[0].Version).To(Equal(testWapiVersion))
+	g.Expect(requests[0].Path).To(BeEmpty())
+	g.Expect(requests[0].Query).To(Equal(url.Values{"_schema": {"1"}, "_proxy_search": {"GM"}}))
 }
 
 func TestCheckConnectionWrapsErrors(t *testing.T) {
 	g := NewWithT(t)
-	c, connector, _ := newMockedClient(t)
-	raw := rawWapiError(400, "Bad Request", "Version 9.9 not supported")
-	connector.EXPECT().GetObject(gomock.Any(), "", gomock.Any(), gomock.Any()).Return(raw)
+	c, fake := newTestClient(t)
+	fake.Handle(func(wapifake.Request) wapifake.Response { return t13WrongVersion })
 
-	err := c.CheckConnection()
+	err := c.CheckConnection(t.Context())
 
 	var reqErr RequestError
 	g.Expect(errors.As(err, &reqErr)).To(BeTrue())
-	g.Expect(reqErr.Operation).To(Equal("GetSchema"))
-	g.Expect(errors.Is(err, raw)).To(BeTrue())
-	g.Expect(err).To(MatchError(`infoblox "ib.example.com:8443" GetSchema []: HTTP error 400 (Bad Request): Version 9.9 not supported`))
+	g.Expect(reqErr.Operation).To(Equal("GET _schema"))
+	g.Expect(IsWapiError(err)).To(BeFalse())
+	g.Expect(err).To(MatchError(`infoblox "` + c.endpoint() + `" GET _schema []: HTTP error 400 (Bad Request): Version 9.9 not supported`))
 }
 
 func TestAuthConfigFromSecretData(t *testing.T) {
@@ -351,6 +398,281 @@ func TestAuthConfigFromSecretData(t *testing.T) {
 			}
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(got).To(Equal(tt.want))
+		})
+	}
+}
+
+func TestRequestSendsOneRequest(t *testing.T) {
+	g := NewWithT(t)
+	c, fake := newTestClient(t)
+	fake.Handle(func(wapifake.Request) wapifake.Response {
+		return wapifake.JSON(http.StatusOK, `{"_ref": "record:host/abc:ipam-t1/%20%20"}`)
+	})
+	const ref = "record:host/abc:ipam-t1/%20%20"
+	var result map[string]string
+
+	err := c.request(t.Context(), http.MethodPut, ref, url.Values{"_return_fields": {"ipv4addrs"}},
+		map[string]any{"ipv4addrs-": []map[string]string{{"ipv4addr": "10.0.0.5"}}}, &result)
+
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(result).To(HaveKeyWithValue("_ref", ref))
+	requests := fake.Requests()
+	g.Expect(requests).To(HaveLen(1))
+	req := requests[0]
+	g.Expect(req.Method).To(Equal(http.MethodPut))
+	g.Expect(req.Version).To(Equal(testWapiVersion))
+	g.Expect(req.Path).To(Equal(ref), "a ref is already escaped and must not be escaped again")
+	g.Expect(req.Query).To(Equal(url.Values{"_return_fields": {"ipv4addrs"}}), "only a GET searches")
+	g.Expect(req.Username).To(Equal("user"))
+	g.Expect(req.Password).To(Equal("pass"))
+	g.Expect(req.Header.Get("Accept")).To(Equal("application/json"))
+	g.Expect(req.Header.Get("Content-Type")).To(Equal("application/json"))
+	g.Expect(req.Header.Get("User-Agent")).To(HavePrefix(version.OperatorName))
+	g.Expect(string(req.Body)).To(Equal(`{"ipv4addrs-":[{"ipv4addr":"10.0.0.5"}]}`))
+}
+
+func TestRequestSearchesOnTheGridMaster(t *testing.T) {
+	g := NewWithT(t)
+	c, fake := newTestClient(t)
+	query := url.Values{"name": {"my-view"}}
+
+	g.Expect(c.request(t.Context(), http.MethodGet, "networkview", query, nil, &[]json.RawMessage{})).To(Succeed())
+
+	requests := fake.Requests()
+	g.Expect(requests).To(HaveLen(1))
+	g.Expect(requests[0].Query).To(Equal(url.Values{"name": {"my-view"}, "_proxy_search": {"GM"}}))
+	g.Expect(requests[0].Body).To(BeEmpty())
+	g.Expect(requests[0].Header.Get("Content-Type")).To(BeEmpty())
+	g.Expect(query).To(Equal(url.Values{"name": {"my-view"}}), "the query of the caller stays unchanged")
+}
+
+func TestRequestClassifiesErrorResponses(t *testing.T) {
+	tests := []struct {
+		name          string
+		response      wapifake.Response
+		wantWapiCode  string
+		wantMessage   string
+		wantAuth      bool
+		wantNotFound  bool
+		wantNoAddress bool
+	}{
+		{
+			name:         "address not in the host record (T2)",
+			response:     wapifake.JSON(http.StatusBadRequest, t2CannotFindAddress),
+			wantWapiCode: "Client.Ibap.Proto",
+			wantMessage:  "WAPI error 400 Bad Request: Cannot find 10.23.141.250 in ipv4addrs",
+		},
+		{
+			name:         "last address of a host record (T3)",
+			response:     wapifake.JSON(http.StatusBadRequest, t3LastAddress),
+			wantWapiCode: "Client.Ibap.Data.Conflict",
+			wantMessage:  "WAPI error 400 Bad Request: A host record requires at least one IP address.",
+		},
+		{
+			name:          "full network (T9)",
+			response:      wapifake.JSON(http.StatusBadRequest, t9NetworkFull),
+			wantWapiCode:  "Client.Ibap.Data.Conflict",
+			wantMessage:   "WAPI error 400 Bad Request: Cannot find 1 available IP address(es) in this network.",
+			wantNoAddress: true,
+		},
+		{
+			name:        "wrong credentials (T11)",
+			response:    wapifake.Response{Status: http.StatusUnauthorized, ContentType: "text/html; charset=iso-8859-1", Body: t11Unauthorized},
+			wantMessage: "HTTP error 401 (Unauthorized)",
+			wantAuth:    true,
+		},
+		{
+			name:         "reference of a deleted object (T12)",
+			response:     wapifake.JSON(http.StatusNotFound, t12ReferenceNotFound),
+			wantWapiCode: "Client.Ibap.Data.NotFound",
+			wantMessage:  "WAPI error 404 Not Found: Reference record:host/ZG5zLmhvc3Q:ipam-t1/   not found",
+			wantNotFound: true,
+		},
+		{
+			name:        "wrong WAPI version (T13)",
+			response:    t13WrongVersion,
+			wantMessage: "HTTP error 400 (Bad Request): Version 9.9 not supported",
+		},
+		{
+			// Only callers know whether the request was a search, see D20.
+			name:         "search in a missing network view (T14)",
+			response:     wapifake.JSON(http.StatusNotFound, t14NetworkViewNotFound),
+			wantWapiCode: "Client.Ibap.Data.NotFound",
+			wantMessage:  "WAPI error 404 Not Found: Network View  not found",
+			wantNotFound: true,
+		},
+		{
+			name:        "404 of a proxy",
+			response:    wapifake.Response{Status: http.StatusNotFound, ContentType: "text/html", Body: "<html>not found</html>"},
+			wantMessage: "HTTP error 404 (Not Found)",
+		},
+		{
+			name:        "JSON without WAPI error fields",
+			response:    wapifake.JSON(http.StatusInternalServerError, `{"foo": "bar"}`),
+			wantMessage: `HTTP error 500 (Internal Server Error): {"foo": "bar"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			c, fake := newTestClient(t)
+			fake.Handle(func(wapifake.Request) wapifake.Response { return tt.response })
+
+			err := c.request(t.Context(), http.MethodPut, "record:host/abc:host/default", nil, map[string]string{}, nil)
+
+			g.Expect(fake.Requests()).To(HaveLen(1), "a failed request is not sent again")
+			g.Expect(err).To(MatchError(HavePrefix(tt.wantMessage)))
+			var httpErr HTTPError
+			g.Expect(errors.As(err, &httpErr)).To(BeTrue())
+			g.Expect(httpErr.StatusCode).To(Equal(tt.response.Status))
+			g.Expect(IsTransportError(err)).To(BeFalse())
+			var wapiErr WapiError
+			g.Expect(errors.As(err, &wapiErr)).To(Equal(tt.wantWapiCode != ""))
+			g.Expect(wapiErr.Code).To(Equal(tt.wantWapiCode))
+			g.Expect(IsAuthError(err)).To(Equal(tt.wantAuth))
+			g.Expect(IsNotFoundError(err)).To(Equal(tt.wantNotFound))
+			g.Expect(IsNoAddressAvailableError(err)).To(Equal(tt.wantNoAddress))
+		})
+	}
+}
+
+func TestRequestRejectsUnusableSuccessBodies(t *testing.T) {
+	tests := []struct {
+		name        string
+		response    wapifake.Response
+		wantMessage string
+	}{
+		{
+			name:        "HTML page of a proxy",
+			response:    wapifake.Response{Status: http.StatusOK, ContentType: "text/html", Body: "<html>login</html>"},
+			wantMessage: "invalid response body (HTTP 200 OK)",
+		},
+		{
+			name:        "plain text",
+			response:    wapifake.Response{Status: http.StatusOK, ContentType: "text/plain", Body: "maintenance"},
+			wantMessage: "invalid response body (HTTP 200 OK): maintenance",
+		},
+		{
+			name:        "empty body",
+			response:    wapifake.Response{Status: http.StatusOK},
+			wantMessage: "invalid response body (HTTP 200 OK)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			c, fake := newTestClient(t)
+			fake.Handle(func(wapifake.Request) wapifake.Response { return tt.response })
+
+			err := c.request(t.Context(), http.MethodGet, "networkview", nil, nil, &[]json.RawMessage{})
+
+			g.Expect(err).To(MatchError(tt.wantMessage))
+			g.Expect(IsHTTPError(err)).To(BeTrue())
+			g.Expect(IsWapiError(err)).To(BeFalse())
+		})
+	}
+}
+
+func TestRequestLimitsTheResponseBody(t *testing.T) {
+	g := NewWithT(t)
+	c, fake := newTestClient(t)
+	fake.Handle(func(wapifake.Request) wapifake.Response {
+		return wapifake.JSON(http.StatusOK, `["`+strings.Repeat("a", maxResponseBodyBytes)+`"]`)
+	})
+
+	err := c.request(t.Context(), http.MethodGet, "networkview", nil, nil, &[]json.RawMessage{})
+
+	g.Expect(err).To(MatchError("invalid response body (HTTP 200 OK): response body larger than 10 MiB"))
+	g.Expect(errors.Is(err, errResponseBodyTooLarge)).To(BeTrue())
+}
+
+func TestRequestReportsTransportErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, fake *wapifake.Server) context.Context
+	}{
+		{
+			name: "server down",
+			prepare: func(t *testing.T, fake *wapifake.Server) context.Context {
+				t.Helper()
+				fake.Close()
+				return t.Context()
+			},
+		},
+		{
+			name: "canceled context",
+			prepare: func(t *testing.T, _ *wapifake.Server) context.Context {
+				t.Helper()
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			c, fake := newTestClient(t)
+			ctx := tt.prepare(t, fake)
+
+			err := c.request(ctx, http.MethodGet, "networkview", nil, nil, &[]json.RawMessage{})
+
+			g.Expect(IsTransportError(err)).To(BeTrue(), "expected a transport error, got %v", err)
+			g.Expect(IsHTTPError(err)).To(BeFalse())
+		})
+	}
+}
+
+func TestRequestTLS(t *testing.T) {
+	certPEM, keyPEM := selfSignedPEM(t)
+	tests := []struct {
+		name           string
+		modify         func(*Config)
+		wantErr        bool
+		wantClientCert bool
+	}{
+		{name: "custom CA"},
+		{
+			name:    "system roots do not trust the server",
+			modify:  func(config *Config) { config.CustomCAPath = "" },
+			wantErr: true,
+		},
+		{
+			name: "verification disabled",
+			modify: func(config *Config) {
+				config.CustomCAPath = ""
+				config.DisableTLSVerification = true
+			},
+		},
+		{
+			name: "client certificate",
+			modify: func(config *Config) {
+				config.Username, config.Password = "", ""
+				config.ClientCert, config.ClientKey = certPEM, keyPEM
+			},
+			wantClientCert: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			fake := wapifake.New(t)
+			c := newFakeClient(t, fake, tt.modify)
+
+			err := c.request(t.Context(), http.MethodGet, "networkview", nil, nil, &[]json.RawMessage{})
+
+			if tt.wantErr {
+				g.Expect(IsTransportError(err)).To(BeTrue(), "expected a transport error, got %v", err)
+				g.Expect(fake.Requests()).To(BeEmpty())
+				return
+			}
+			g.Expect(err).NotTo(HaveOccurred())
+			requests := fake.Requests()
+			g.Expect(requests).To(HaveLen(1))
+			g.Expect(requests[0].ClientCert).To(Equal(tt.wantClientCert))
+			if tt.wantClientCert {
+				g.Expect(requests[0].Username).To(BeEmpty(), "no basic authentication without a password")
+			}
 		})
 	}
 }

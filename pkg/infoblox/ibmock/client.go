@@ -10,6 +10,7 @@
 package ibmock
 
 import (
+	context "context"
 	netip "net/netip"
 	reflect "reflect"
 
@@ -43,62 +44,62 @@ func (m *MockClient) EXPECT() *MockClientMockRecorder {
 }
 
 // CheckConnection mocks base method.
-func (m *MockClient) CheckConnection() error {
+func (m *MockClient) CheckConnection(ctx context.Context) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CheckConnection")
+	ret := m.ctrl.Call(m, "CheckConnection", ctx)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // CheckConnection indicates an expected call of CheckConnection.
-func (mr *MockClientMockRecorder) CheckConnection() *gomock.Call {
+func (mr *MockClientMockRecorder) CheckConnection(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckConnection", reflect.TypeOf((*MockClient)(nil).CheckConnection))
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckConnection", reflect.TypeOf((*MockClient)(nil).CheckConnection), ctx)
 }
 
 // CheckDNSViewExists mocks base method.
-func (m *MockClient) CheckDNSViewExists(view string) (bool, error) {
+func (m *MockClient) CheckDNSViewExists(ctx context.Context, view string) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CheckDNSViewExists", view)
+	ret := m.ctrl.Call(m, "CheckDNSViewExists", ctx, view)
 	ret0, _ := ret[0].(bool)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CheckDNSViewExists indicates an expected call of CheckDNSViewExists.
-func (mr *MockClientMockRecorder) CheckDNSViewExists(view any) *gomock.Call {
+func (mr *MockClientMockRecorder) CheckDNSViewExists(ctx, view any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckDNSViewExists", reflect.TypeOf((*MockClient)(nil).CheckDNSViewExists), view)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckDNSViewExists", reflect.TypeOf((*MockClient)(nil).CheckDNSViewExists), ctx, view)
 }
 
 // CheckNetworkExists mocks base method.
-func (m *MockClient) CheckNetworkExists(view string, subnet netip.Prefix) (bool, error) {
+func (m *MockClient) CheckNetworkExists(ctx context.Context, view string, subnet netip.Prefix) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CheckNetworkExists", view, subnet)
+	ret := m.ctrl.Call(m, "CheckNetworkExists", ctx, view, subnet)
 	ret0, _ := ret[0].(bool)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CheckNetworkExists indicates an expected call of CheckNetworkExists.
-func (mr *MockClientMockRecorder) CheckNetworkExists(view, subnet any) *gomock.Call {
+func (mr *MockClientMockRecorder) CheckNetworkExists(ctx, view, subnet any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckNetworkExists", reflect.TypeOf((*MockClient)(nil).CheckNetworkExists), view, subnet)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckNetworkExists", reflect.TypeOf((*MockClient)(nil).CheckNetworkExists), ctx, view, subnet)
 }
 
 // CheckNetworkViewExists mocks base method.
-func (m *MockClient) CheckNetworkViewExists(view string) (bool, error) {
+func (m *MockClient) CheckNetworkViewExists(ctx context.Context, view string) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CheckNetworkViewExists", view)
+	ret := m.ctrl.Call(m, "CheckNetworkViewExists", ctx, view)
 	ret0, _ := ret[0].(bool)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CheckNetworkViewExists indicates an expected call of CheckNetworkViewExists.
-func (mr *MockClientMockRecorder) CheckNetworkViewExists(view any) *gomock.Call {
+func (mr *MockClientMockRecorder) CheckNetworkViewExists(ctx, view any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckNetworkViewExists", reflect.TypeOf((*MockClient)(nil).CheckNetworkViewExists), view)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CheckNetworkViewExists", reflect.TypeOf((*MockClient)(nil).CheckNetworkViewExists), ctx, view)
 }
 
 // GetHostConfig mocks base method.
@@ -116,45 +117,45 @@ func (mr *MockClientMockRecorder) GetHostConfig() *gomock.Call {
 }
 
 // GetOrAllocateAddress mocks base method.
-func (m *MockClient) GetOrAllocateAddress(networkView, dnsView string, subnet netip.Prefix, hostname, zone string, logger logr.Logger) (netip.Addr, error) {
+func (m *MockClient) GetOrAllocateAddress(ctx context.Context, networkView, dnsView string, subnet netip.Prefix, hostname, zone string, logger logr.Logger) (netip.Addr, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetOrAllocateAddress", networkView, dnsView, subnet, hostname, zone, logger)
+	ret := m.ctrl.Call(m, "GetOrAllocateAddress", ctx, networkView, dnsView, subnet, hostname, zone, logger)
 	ret0, _ := ret[0].(netip.Addr)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetOrAllocateAddress indicates an expected call of GetOrAllocateAddress.
-func (mr *MockClientMockRecorder) GetOrAllocateAddress(networkView, dnsView, subnet, hostname, zone, logger any) *gomock.Call {
+func (mr *MockClientMockRecorder) GetOrAllocateAddress(ctx, networkView, dnsView, subnet, hostname, zone, logger any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrAllocateAddress", reflect.TypeOf((*MockClient)(nil).GetOrAllocateAddress), networkView, dnsView, subnet, hostname, zone, logger)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrAllocateAddress", reflect.TypeOf((*MockClient)(nil).GetOrAllocateAddress), ctx, networkView, dnsView, subnet, hostname, zone, logger)
 }
 
 // IsAddressAssigned mocks base method.
-func (m *MockClient) IsAddressAssigned(networkView, hostname string, addr netip.Addr) (bool, error) {
+func (m *MockClient) IsAddressAssigned(ctx context.Context, networkView, hostname string, addr netip.Addr) (bool, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "IsAddressAssigned", networkView, hostname, addr)
+	ret := m.ctrl.Call(m, "IsAddressAssigned", ctx, networkView, hostname, addr)
 	ret0, _ := ret[0].(bool)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // IsAddressAssigned indicates an expected call of IsAddressAssigned.
-func (mr *MockClientMockRecorder) IsAddressAssigned(networkView, hostname, addr any) *gomock.Call {
+func (mr *MockClientMockRecorder) IsAddressAssigned(ctx, networkView, hostname, addr any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsAddressAssigned", reflect.TypeOf((*MockClient)(nil).IsAddressAssigned), networkView, hostname, addr)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsAddressAssigned", reflect.TypeOf((*MockClient)(nil).IsAddressAssigned), ctx, networkView, hostname, addr)
 }
 
 // ReleaseAddress mocks base method.
-func (m *MockClient) ReleaseAddress(networkView, dnsView string, subnet netip.Prefix, hostname string, logger logr.Logger) error {
+func (m *MockClient) ReleaseAddress(ctx context.Context, networkView, hostname string, addr netip.Addr, logger logr.Logger) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ReleaseAddress", networkView, dnsView, subnet, hostname, logger)
+	ret := m.ctrl.Call(m, "ReleaseAddress", ctx, networkView, hostname, addr, logger)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // ReleaseAddress indicates an expected call of ReleaseAddress.
-func (mr *MockClientMockRecorder) ReleaseAddress(networkView, dnsView, subnet, hostname, logger any) *gomock.Call {
+func (mr *MockClientMockRecorder) ReleaseAddress(ctx, networkView, hostname, addr, logger any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseAddress", reflect.TypeOf((*MockClient)(nil).ReleaseAddress), networkView, dnsView, subnet, hostname, logger)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReleaseAddress", reflect.TypeOf((*MockClient)(nil).ReleaseAddress), ctx, networkView, hostname, addr, logger)
 }
