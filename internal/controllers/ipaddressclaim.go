@@ -325,6 +325,10 @@ func (h *InfobloxClaimHandler) allocateNewAddress(ctx context.Context, logger lo
 			if infoblox.IsNoAddressAvailableError(err) {
 				fullSubnets++
 			}
+			// Unless Infoblox rejected the request, it may have applied it, and the next subnet would add a second address.
+			if !infoblox.IsWapiError(err) {
+				break
+			}
 			continue
 		}
 
