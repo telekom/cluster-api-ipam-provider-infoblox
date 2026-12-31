@@ -19,8 +19,6 @@ package main
 
 import (
 	"flag"
-	"io"
-	"log"
 	"os"
 
 	"github.com/spf13/pflag"
@@ -112,9 +110,6 @@ func main() {
 		os.Exit(1)
 	}
 	webhookOpts.TLSOpts = tlsOpts
-
-	// suppress logs from Infoblox client library
-	log.SetOutput(io.Discard)
 
 	// klog.Background will automatically use the right logger.
 	ctrl.SetLogger(klog.Background())

@@ -303,7 +303,7 @@ func (c *client) request(ctx context.Context, method, path string, query url.Val
 		return HTTPError{StatusCode: resp.StatusCode, ContentType: contentType, Err: errResponseBodyTooLarge}
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return newResponseError(resp.StatusCode, contentType, data, nil)
+		return newResponseError(resp.StatusCode, contentType, data)
 	}
 	if err := json.Unmarshal(data, result); err != nil {
 		return HTTPError{StatusCode: resp.StatusCode, ContentType: contentType, Body: strings.TrimSpace(string(data)), Err: err}

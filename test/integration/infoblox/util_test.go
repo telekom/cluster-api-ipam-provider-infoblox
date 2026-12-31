@@ -4,12 +4,9 @@ package infoblox_test
 
 import (
 	"errors"
-	"fmt"
-	"net/netip"
 	"os"
 	"strings"
 
-	ibclient "github.com/infobloxopen/infoblox-go-client/v2"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/pkg/infoblox"
 )
 
@@ -35,30 +32,6 @@ func configFromEnv() (infoblox.Config, error) {
 		},
 	}
 	return config, nil
-}
-
-// newIBConnector connects to the instance directly, for fixtures the client under test does not offer.
-func newIBConnector(config infoblox.Config) (*ibclient.Connector, error) {
-	tlsVerify := "true"
-	if config.DisableTLSVerification {
-		tlsVerify = "false"
-	}
-	return ibclient.NewConnector(
-		ibclient.HostConfig{Host: config.Host, Port: config.Port, Version: config.Version},
-		ibclient.AuthConfig{
-			Username:   config.Username,
-			Password:   config.Password,
-			ClientCert: config.ClientCert,
-			ClientKey:  config.ClientKey,
-		},
-		ibclient.NewTransportConfig(tlsVerify, 60, 5),
-		&ibclient.WapiRequestBuilder{},
-		&ibclient.WapiHttpRequestor{},
-	)
-}
-
-func nextAvailableIP(subnet netip.Prefix, view string) string {
-	return fmt.Sprintf("func:nextavailableip:%s,%s", subnet.String(), view)
 }
 
 func getInfobloxTestEnvVar(name, defaultValue string) string {

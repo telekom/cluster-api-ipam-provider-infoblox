@@ -141,7 +141,7 @@ The instance is configured with environment variables, see [.testenv.example](./
 - **`Eventually`/`Consistently` are for asynchronous behaviour only**, such as waiting for an informer cache or a running manager. They must not hide ordering problems or be used as a retry loop.
 - **Shared state between specs is an explicit design decision.** A scenario whose steps build on each other uses an `Ordered` container and a comment explaining why. A normal test never depends on another test implicitly.
 - **Mocks are generated** with the `mockgen` version pinned in `go.mod`, from the `//go:generate` directives, by `make generate`. Do not edit them by hand, CI fails if they are out of date.
-  `pkg/infoblox/ibmock` mocks the `infoblox.Client` for its consumers, `pkg/infoblox/ibclientmock` mocks the Infoblox API the client itself uses.
+  `pkg/infoblox/ibmock` mocks the `infoblox.Client` for its consumers. Tests that need the Infoblox API itself use the fake WAPI server in `internal/wapifake`.
 
 ## Licensing
 

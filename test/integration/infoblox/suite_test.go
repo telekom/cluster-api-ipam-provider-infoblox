@@ -4,11 +4,11 @@ package infoblox_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"testing"
 
-	ibclient "github.com/infobloxopen/infoblox-go-client/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/onsi/gomega/format"
@@ -22,28 +22,21 @@ var (
 
 	// testClient is the client under test, only its public API is used.
 	testClient infoblox.Client
-	// ibConnector and ibObjMgr talk to the instance directly to arrange and clean up fixtures.
-	ibConnector *ibclient.Connector
-	ibObjMgr    ibclient.IBObjectManager
-	testView    string
+	// wapi talks to the instance directly to arrange, inspect and clean up fixtures.
+	wapi     *wapiClient
+	testView string
 
-	testNetworkIPv4    netip.Prefix
-	v4testIBNetwork    *ibclient.NetworkContainer
-	v4subnet1IBNetwork *ibclient.Network
-	v4subnet2IBNetwork *ibclient.Network
-	v4subnet1          netip.Prefix
-	v4subnet2          netip.Prefix
+	v4container netip.Prefix
+	v4subnet1   netip.Prefix
+	v4subnet2   netip.Prefix
 
-	v6testIBNetwork    *ibclient.NetworkContainer
-	v6subnet1IBNetwork *ibclient.Network
-	v6subnet2IBNetwork *ibclient.Network
-	v6subnet1          netip.Prefix
-	v6subnet2          netip.Prefix
+	v6container netip.Prefix
+	v6subnet1   netip.Prefix
+	v6subnet2   netip.Prefix
 
-	networkView *ibclient.NetworkView
-
-	domain            string
-	netviewWasCreated bool
+	domain string
+	// createdNetworkView is the reference of the network view if the suite created it.
+	createdNetworkView string
 )
 
 func TestInfoblox(t *testing.T) {
@@ -53,10 +46,9 @@ func TestInfoblox(t *testing.T) {
 }
 
 var _ = BeforeSuite(func() {
-	netviewWasCreated = false
 	testView = getInfobloxTestEnvVar("network_view", defaultView)
-	testNetworkIPv4 = netip.MustParsePrefix(getInfobloxTestEnvVar("v4network", "192.168.200.0/24"))
-	testNetworkIPv6 := netip.MustParsePrefix(getInfobloxTestEnvVar("v6network", "fdf0:9824:ab5c:6f73:0000:0000:0000:0000/120"))
+	v4container = netip.MustParsePrefix(getInfobloxTestEnvVar("v4network", "192.168.200.0/24"))
+	v6container = netip.MustParsePrefix(getInfobloxTestEnvVar("v6network", "fdf0:9824:ab5c:6f73:0000:0000:0000:0000/120"))
 
 	config, err := configFromEnv()
 	Expect(err).NotTo(HaveOccurred())
@@ -65,20 +57,14 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(testClient).NotTo(BeNil())
 
-	ibConnector, err = newIBConnector(config)
+	wapi, err = newWapiClient(config)
 	Expect(err).NotTo(HaveOccurred())
-	ibObjMgr = ibclient.NewObjectManager(ibConnector, "cluster-api-ipam-provider-infoblox", "")
 
 	exists, err := testClient.CheckNetworkViewExists(ctx, testView)
 	Expect(err).NotTo(HaveOccurred())
 
 	if !exists {
-		networkView, err = ibObjMgr.CreateNetworkView(testView, "", ibclient.EA{})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(networkView).NotTo(BeNil())
-		netviewWasCreated = true
-	} else {
-		networkView, err = ibObjMgr.GetNetworkView(testView)
+		createdNetworkView, err = wapi.createNetworkView(testView)
 		Expect(err).NotTo(HaveOccurred())
 	}
 
@@ -86,59 +72,39 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(exists).To(BeTrue())
 
-	v4testIBNetwork, err = allocateNetworkContainer(testNetworkIPv4.String(), false)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(v4testIBNetwork).NotTo(BeNil())
+	ensureNetworkContainer(v4container)
+	v4subnet1 = allocateNetwork(v4container, 28).CIDR
+	v4subnet2 = allocateNetwork(v4container, 28).CIDR
 
-	v4subnet1IBNetwork, v4subnet1 = allocateNetwork(v4testIBNetwork.Cidr, 28, false)
-	v4subnet2IBNetwork, v4subnet2 = allocateNetwork(v4testIBNetwork.Cidr, 28, false)
+	ensureNetworkContainer(v6container)
+	v6subnet1 = allocateNetwork(v6container, 124).CIDR
+	v6subnet2 = allocateNetwork(v6container, 124).CIDR
 
-	v6testIBNetwork, err = allocateNetworkContainer(testNetworkIPv6.String(), true)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(v6testIBNetwork).NotTo(BeNil())
-	v6subnet1IBNetwork, v6subnet1 = allocateNetwork(v6testIBNetwork.Cidr, 124, true)
-	v6subnet2IBNetwork, v6subnet2 = allocateNetwork(v6testIBNetwork.Cidr, 124, true)
-
-	v4testNetworkAddr := strings.Split(v4testIBNetwork.Cidr, "/")[0]
-	Expect(v4testNetworkAddr).NotTo(BeEmpty())
-	domain = strings.ReplaceAll(strings.ReplaceAll(v4testNetworkAddr, ".", ""), ":", "") + ".capi-ipam.telekom.test"
+	domain = strings.ReplaceAll(v4container.Addr().String(), ".", "") + ".capi-ipam.telekom.test"
 })
 
-func allocateNetwork(cidr string, prefix uint, isIPv6 bool) (*ibclient.Network, netip.Prefix) {
-	ibNetwork, err := ibObjMgr.AllocateNetwork(testView, cidr, isIPv6, prefix, "", ibclient.EA{})
-	Expect(err).NotTo(HaveOccurred())
-	Expect(ibNetwork).NotTo(BeNil())
-	p, err := netip.ParsePrefix(ibNetwork.Cidr)
-	Expect(err).NotTo(HaveOccurred())
-	return ibNetwork, p
+func allocateNetwork(container netip.Prefix, prefixLen int) *ibNetwork {
+	network, err := wapi.allocateNetwork(testView, container, prefixLen)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	return network
 }
 
-func allocateNetworkContainer(cidr string, isIPv6 bool) (*ibclient.NetworkContainer, error) {
-	networkContainer, err := ibObjMgr.GetNetworkContainer(testView, cidr, isIPv6, ibclient.EA{})
-
-	if networkContainer == nil {
-		networkContainer, err = ibObjMgr.CreateNetworkContainer(testView, cidr, isIPv6, "", ibclient.EA{})
+func ensureNetworkContainer(cidr netip.Prefix) {
+	_, err := wapi.findNetworkContainer(testView, cidr)
+	if errors.Is(err, errNotFound) {
+		_, err = wapi.createNetworkContainer(testView, cidr)
 	}
-
-	return networkContainer, err
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
 }
 
 var _ = AfterSuite(func() {
-	// Infoblox turns networks into network containers when creating subnets in them, so we need to delete the network container
-	nc, err := ibObjMgr.GetNetworkContainer(testView, v4testIBNetwork.Cidr, false, ibclient.EA{})
-	Expect(err).NotTo(HaveOccurred())
-	Expect(nc).NotTo(BeNil())
-	_, err = ibObjMgr.DeleteNetworkContainer(nc.Ref)
-	Expect(err).NotTo(HaveOccurred())
-
-	nc, err = ibObjMgr.GetNetworkContainer(testView, v6testIBNetwork.Cidr, true, ibclient.EA{})
-	Expect(err).NotTo(HaveOccurred())
-	Expect(nc).NotTo(BeNil())
-	_, err = ibObjMgr.DeleteNetworkContainer(nc.Ref)
-	Expect(err).NotTo(HaveOccurred())
-
-	if netviewWasCreated {
-		_, err = ibObjMgr.DeleteNetworkView(networkView.Ref)
+	for _, cidr := range []netip.Prefix{v4container, v6container} {
+		container, err := wapi.findNetworkContainer(testView, cidr)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(wapi.deleteObject(container.Ref)).To(Succeed())
+	}
+
+	if createdNetworkView != "" {
+		Expect(wapi.deleteObject(createdNetworkView)).To(Succeed())
 	}
 })

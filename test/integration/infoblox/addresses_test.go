@@ -6,27 +6,19 @@ import (
 	"fmt"
 	"net/netip"
 
-	ibclient "github.com/infobloxopen/infoblox-go-client/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/telekom/cluster-api-ipam-provider-infoblox/pkg/infoblox"
-	"k8s.io/utils/ptr"
 )
 
-const dnsEnabled = true
-
-// addressesOf returns all addresses of a host record, parsed so that IPv6 notations compare equal.
-func addressesOf(hr *ibclient.HostRecord) []netip.Addr {
-	var addrs []netip.Addr
-	for _, a := range hr.Ipv4Addrs {
-		if a.Ipv4Addr != nil {
-			addrs = append(addrs, netip.MustParseAddr(*a.Ipv4Addr))
-		}
+// addressesOf returns all addresses of a host record.
+func addressesOf(hr *ibHostRecord) []netip.Addr {
+	addrs := make([]netip.Addr, 0, len(hr.IPv4Addrs)+len(hr.IPv6Addrs))
+	for _, a := range hr.IPv4Addrs {
+		addrs = append(addrs, a.Addr)
 	}
-	for _, a := range hr.Ipv6Addrs {
-		if a.Ipv6Addr != nil {
-			addrs = append(addrs, netip.MustParseAddr(*a.Ipv6Addr))
-		}
+	for _, a := range hr.IPv6Addrs {
+		addrs = append(addrs, a.Addr)
 	}
 	return addrs
 }
@@ -37,38 +29,36 @@ func inSubnet(subnet netip.Prefix) OmegaMatcher {
 }
 
 // getHostRecord reads a host record straight from Infoblox.
-func getHostRecord(ref string) *ibclient.HostRecord {
-	hr, err := ibObjMgr.GetHostRecordByRef(ref)
+func getHostRecord(ref string) *ibHostRecord {
+	hr, err := wapi.getHostRecord(ref)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	ExpectWithOffset(1, hr).NotTo(BeNil())
 	return hr
+}
+
+// findHostRecords returns the host records of a hostname straight from Infoblox.
+func findHostRecords(hostname string) []ibHostRecord {
+	records, err := wapi.findHostRecords(hostname)
+	ExpectWithOffset(1, err).NotTo(HaveOccurred())
+	return records
+}
+
+// deleteHostRecords deletes all host records of a hostname.
+func deleteHostRecords(hostname string) {
+	for _, hr := range findHostRecords(hostname) {
+		ExpectWithOffset(1, wapi.deleteObject(hr.Ref)).To(Succeed())
+	}
 }
 
 // expectHostRecordGone asserts that Infoblox reports the host record as not found.
 func expectHostRecordGone(ref string) {
-	_, err := ibObjMgr.GetHostRecordByRef(ref)
-	ExpectWithOffset(1, infoblox.IsNotFoundError(err)).To(BeTrue(), "expected the host record to be gone, got %v", err)
+	_, err := wapi.getHostRecord(ref)
+	ExpectWithOffset(1, err).To(MatchError(errNotFound), "expected the host record to be gone")
 }
 
 // createHostRecord creates a host record with the next available address in each subnet.
-func createHostRecord(hostname string, subnets ...netip.Prefix) *ibclient.HostRecord {
-	hr := ibclient.NewEmptyHostRecord()
-	hr.Name = ptr.To(hostname)
-	hr.NetworkView = testView
-	hr.View = ptr.To(testView)
-	hr.EnableDns = ptr.To(dnsEnabled)
-	hr.Ipv4Addrs = []ibclient.HostRecordIpv4Addr{}
-	hr.Ipv6Addrs = []ibclient.HostRecordIpv6Addr{}
-	for _, subnet := range subnets {
-		if subnet.Addr().Is4() {
-			hr.Ipv4Addrs = append(hr.Ipv4Addrs, *ibclient.NewHostRecordIpv4Addr(nextAvailableIP(subnet, testView), "", false, ""))
-		} else {
-			hr.Ipv6Addrs = append(hr.Ipv6Addrs, *ibclient.NewHostRecordIpv6Addr(nextAvailableIP(subnet, testView), "", false, ""))
-		}
-	}
-	ref, err := ibConnector.CreateObject(hr)
+func createHostRecord(hostname string, subnets ...netip.Prefix) *ibHostRecord {
+	created, err := wapi.createHostRecord(testView, testView, hostname, subnets...)
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	created := getHostRecord(ref)
 	ExpectWithOffset(1, addressesOf(created)).To(HaveLen(len(subnets)))
 	return created
 }
@@ -83,13 +73,7 @@ var _ = Describe("IP Address Management", func() {
 
 	When("no host record exists", func() {
 		AfterEach(func() {
-			hr, err := ibObjMgr.GetHostRecord("", "", hostname, "", "")
-			if infoblox.IsNotFoundError(err) || (err == nil && hr == nil) {
-				return
-			}
-			Expect(err).NotTo(HaveOccurred())
-			_, err = ibObjMgr.DeleteHostRecord(hr.Ref)
-			Expect(err).NotTo(HaveOccurred())
+			deleteHostRecords(hostname)
 		})
 
 		DescribeTable("creates a new host record and allocates an IP",
@@ -98,10 +82,9 @@ var _ = Describe("IP Address Management", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(subnet().Contains(addr)).To(BeTrue(), "expected %s to be in %s", addr, subnet())
 
-				hr, err := ibObjMgr.GetHostRecord("", "", hostname, "", "")
-				Expect(err).NotTo(HaveOccurred())
-				Expect(hr).NotTo(BeNil())
-				Expect(addressesOf(hr)).To(ConsistOf(addr))
+				records := findHostRecords(hostname)
+				Expect(records).To(HaveLen(1))
+				Expect(addressesOf(&records[0])).To(ConsistOf(addr))
 			},
 			Entry("IPv4", func() netip.Prefix { return v4subnet1 }),
 			Entry("IPv6", func() netip.Prefix { return v6subnet1 }),
@@ -110,8 +93,7 @@ var _ = Describe("IP Address Management", func() {
 		It("does nothing when releasing an address", func() {
 			Expect(testClient.ReleaseAddress(ctx, testView, hostname, v4subnet1.Addr().Next(), logger)).To(Succeed())
 
-			_, err := ibObjMgr.GetHostRecord("", "", hostname, "", "")
-			Expect(infoblox.IsNotFoundError(err)).To(BeTrue(), "expected no host record, got %v", err)
+			Expect(findHostRecords(hostname)).To(BeEmpty())
 		})
 
 		It("reports an address as not assigned", func() {
@@ -123,7 +105,7 @@ var _ = Describe("IP Address Management", func() {
 	})
 
 	When("a host record with one address exists", func() {
-		var hostRecord *ibclient.HostRecord
+		var hostRecord *ibHostRecord
 		var hrDeleted bool
 		BeforeEach(func() {
 			hostRecord = nil
@@ -131,8 +113,7 @@ var _ = Describe("IP Address Management", func() {
 		})
 		AfterEach(func() {
 			if hostRecord != nil && !hrDeleted {
-				_, err := ibObjMgr.DeleteHostRecord(hostRecord.Ref)
-				Expect(err).NotTo(HaveOccurred())
+				Expect(wapi.deleteObject(hostRecord.Ref)).To(Succeed())
 			}
 		})
 
@@ -210,7 +191,7 @@ var _ = Describe("IP Address Management", func() {
 	})
 
 	When("a host record with multiple addresses exists", func() {
-		var hostRecord *ibclient.HostRecord
+		var hostRecord *ibHostRecord
 		BeforeEach(func() {
 			hostRecord = nil
 		})
@@ -218,8 +199,7 @@ var _ = Describe("IP Address Management", func() {
 			if hostRecord == nil {
 				return
 			}
-			_, err := ibObjMgr.DeleteHostRecord(hostRecord.Ref)
-			Expect(err).NotTo(HaveOccurred())
+			Expect(wapi.deleteObject(hostRecord.Ref)).To(Succeed())
 		})
 
 		DescribeTable("keeps the host record and only removes the released address",
@@ -252,7 +232,7 @@ var _ = Describe("IP Address Management", func() {
 	When("the network is full", func() {
 		var (
 			hostnames   []string
-			fullNetwork *ibclient.Network
+			fullNetwork *ibNetwork
 		)
 		BeforeEach(func() {
 			hostnames = nil
@@ -260,24 +240,17 @@ var _ = Describe("IP Address Management", func() {
 		})
 		AfterEach(func() {
 			for _, name := range hostnames {
-				hr, err := ibObjMgr.GetHostRecord("", "", name, "", "")
-				if infoblox.IsNotFoundError(err) || (err == nil && hr == nil) {
-					continue
-				}
-				Expect(err).NotTo(HaveOccurred())
-				_, err = ibObjMgr.DeleteHostRecord(hr.Ref)
-				Expect(err).NotTo(HaveOccurred())
+				deleteHostRecords(name)
 			}
 			if fullNetwork != nil {
-				_, err := ibObjMgr.DeleteNetwork(fullNetwork.Ref)
-				Expect(err).NotTo(HaveOccurred())
+				Expect(wapi.deleteObject(fullNetwork.Ref)).To(Succeed())
 			}
 		})
 
 		// fillNetwork allocates addresses in a small network until Infoblox has none left, and returns its error.
-		fillNetwork := func(container string, prefix uint, isIPv6 bool) (netip.Prefix, error) {
-			var subnet netip.Prefix
-			fullNetwork, subnet = allocateNetwork(container, prefix, isIPv6)
+		fillNetwork := func(container netip.Prefix, prefixLen int) (netip.Prefix, error) {
+			fullNetwork = allocateNetwork(container, prefixLen)
+			subnet := fullNetwork.CIDR
 			for i := range 5 {
 				name := fmt.Sprintf("full-%d.%s", i, domain)
 				hostnames = append(hostnames, name)
@@ -291,18 +264,18 @@ var _ = Describe("IP Address Management", func() {
 		}
 
 		DescribeTable("reports a full network when creating a host record",
-			func(container func() string, prefix uint, isIPv6 bool) {
-				_, err := fillNetwork(container(), prefix, isIPv6)
+			func(container func() netip.Prefix, prefixLen int) {
+				_, err := fillNetwork(container(), prefixLen)
 
 				Expect(infoblox.IsNoAddressAvailableError(err)).To(BeTrue(), "expected a full network, got %v", err)
 			},
-			Entry("IPv4", func() string { return v4testIBNetwork.Cidr }, uint(30), false),
-			Entry("IPv6", func() string { return v6testIBNetwork.Cidr }, uint(126), true),
+			Entry("IPv4", func() netip.Prefix { return v4container }, 30),
+			Entry("IPv6", func() netip.Prefix { return v6container }, 126),
 		)
 
 		DescribeTable("reports a full network when adding an address to an existing host record",
-			func(container func() string, prefix uint, isIPv6 bool, otherSubnet func() netip.Prefix) {
-				subnet, _ := fillNetwork(container(), prefix, isIPv6)
+			func(container func() netip.Prefix, prefixLen int, otherSubnet func() netip.Prefix) {
+				subnet, _ := fillNetwork(container(), prefixLen)
 				name := "full-update." + domain
 				hostnames = append(hostnames, name)
 				createHostRecord(name, otherSubnet())
@@ -311,8 +284,8 @@ var _ = Describe("IP Address Management", func() {
 
 				Expect(infoblox.IsNoAddressAvailableError(err)).To(BeTrue(), "expected a full network, got %v", err)
 			},
-			Entry("IPv4", func() string { return v4testIBNetwork.Cidr }, uint(30), false, func() netip.Prefix { return v4subnet1 }),
-			Entry("IPv6", func() string { return v6testIBNetwork.Cidr }, uint(126), true, func() netip.Prefix { return v6subnet1 }),
+			Entry("IPv4", func() netip.Prefix { return v4container }, 30, func() netip.Prefix { return v4subnet1 }),
+			Entry("IPv6", func() netip.Prefix { return v6container }, 126, func() netip.Prefix { return v6subnet1 }),
 		)
 	})
 })
