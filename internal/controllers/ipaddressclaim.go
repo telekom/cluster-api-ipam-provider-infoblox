@@ -42,7 +42,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -71,9 +70,8 @@ type hostRecordKey struct {
 
 // InfobloxProviderAdapter plugs InfobloxIPPools into the generic IPAddressClaim reconciler.
 type InfobloxProviderAdapter struct {
-	GetInfobloxClientFunc   infoblox.GetClientFunc
-	OperatorNamespace       string
-	MaxConcurrentReconciles int
+	GetInfobloxClientFunc infoblox.GetClientFunc
+	OperatorNamespace     string
 	// K8sClient is the cached client used to map pool events to claims.
 	K8sClient client.Client
 	// K8sReader reads straight from the API server, bypassing the cache.
@@ -109,7 +107,7 @@ type InfobloxClaimHandler struct {
 
 var _ ipamutil.ClaimHandler = &InfobloxClaimHandler{}
 
-// SetupWithManager adds the Infoblox specific watches and options to the claim controller.
+// SetupWithManager adds the Infoblox specific watches to the claim controller.
 func (r *InfobloxProviderAdapter) SetupWithManager(_ context.Context, b *ctrl.Builder) error {
 	b.
 		For(&ipamv1.IPAddressClaim{}, builder.WithPredicates(
@@ -118,9 +116,6 @@ func (r *InfobloxProviderAdapter) SetupWithManager(_ context.Context, b *ctrl.Bu
 				Kind:  v1alpha1.InfobloxIPPoolKind,
 			}),
 		)).
-		WithOptions(controller.Options{
-			MaxConcurrentReconciles: r.MaxConcurrentReconciles,
-		}).
 		Watches(
 			&v1alpha1.InfobloxIPPool{},
 			handler.EnqueueRequestsFromMapFunc(r.infobloxIPPoolToIPClaims),

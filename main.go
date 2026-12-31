@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/cluster-api/util/flags"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -79,7 +80,7 @@ func main() {
 		"Enable leader election for controller manager. "+
 			"Enabling this will ensure there is only one active controller manager.")
 	flag.IntVar(&maxConcurrentReconciles, "max-concurrent-reconciles", 1,
-		"Maximum number of IPAddressClaims reconciled concurrently.")
+		"Maximum number of objects each controller reconciles concurrently.")
 	flag.StringVar(&watchNamespace, "namespace", "",
 		"Namespace that the controller watches to reconcile cluster-api objects. If unspecified, the controller watches for cluster-api objects across all namespaces.")
 	flag.StringVar(&watchFilter, "watch-filter", "", "")
@@ -123,6 +124,9 @@ func main() {
 		HealthProbeBindAddress: probeAddr,
 		LeaderElection:         enableLeaderElection,
 		LeaderElectionID:       "7bb7acb4.ipam.cluster.x-k8s.io",
+		Controller: config.Controller{
+			MaxConcurrentReconciles: maxConcurrentReconciles,
+		},
 	}
 
 	if watchNamespace != "" {
@@ -157,7 +161,6 @@ func main() {
 			K8sClient:                        mgr.GetClient(),
 			K8sReader:                        mgr.GetAPIReader(),
 			OperatorNamespace:                podNamespace,
-			MaxConcurrentReconciles:          maxConcurrentReconciles,
 			GetInfobloxClientFunc:            infobloxClientCache.Get,
 			GetInfobloxClientForInstanceFunc: controllers.GetInfobloxClientForInstance,
 			NewHostnameResolverFunc:          controllers.NewHostnameResolver,

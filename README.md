@@ -113,6 +113,18 @@ The DNS view is determined in the following priority order:
 
 The DNS view is only used, and only checked for existence, if the pool has a `dnsZone`. Without one, host records are created with DNS disabled.
 
+### Concurrent reconciliation
+
+The flag `--max-concurrent-reconciles` sets how many objects each controller (claims, pools and instances) reconciles at the same time. The default is `1`.
+
+Higher values are safe. The claims of one machine can share a host record, so the provider changes each host record for one claim at a time.
+
+This only covers a single running provider. It does not know about other writers to the same host record, such as a provider in another management cluster, other tools or manual changes. If one of them adds an address to a host record at the moment the provider deletes the record with its last address, the new address is lost.
+
+### Known limitations
+
+Claims with the same hostname whose pools use the same subnet and network view get the same IP address, and releasing one of them removes the reservation for all of them. The hostname is `<machine name>.<dnsZone>` for a pool with a `dnsZone`, and the name of the claim otherwise. This can happen if machines, or claims without a `dnsZone`, have the same name in different namespaces.
+
 ## Running Tests
 
 | Command | Runs | Requirements |
